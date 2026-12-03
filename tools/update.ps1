@@ -245,11 +245,13 @@ function StartPrts {
 # 走 GitHub REST API，因为这台机器上 git 自带的 libcurl 连 github.com:443 会
 # 21 秒超时，而本机 SSH key 属于另一个账号、没有仓库写权限。
 # 上传失败不阻断更新 —— 更新是主业，上传是附带的。
-function Sync-GitHub {
-  $sync = Join-Path $Root 'tools\github-sync.ps1'
+function Sync-GitHub([string]$Source = '', [string]$Ver = '') {
+  if (-not $Source) { $Source = $Root }
+  if (-not $Ver) { $Ver = (Ver) }
+  $sync = Join-Path $Source 'tools\github-sync.ps1'
   if (-not (Test-Path -LiteralPath $sync)) { Say '> 没有找到 tools\github-sync.ps1，跳过上传。' 'Yellow'; return }
   try {
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $sync -Root $Root -Version (Ver)
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $sync -Root $Source -Version $Ver
   } catch {
     Say ('> GitHub 上传失败，更新不受影响：' + $_.Exception.Message) 'Yellow'
   }
@@ -354,6 +356,14 @@ try {
   }
   $bk = Snapshot ('v' + (Ver))
   Say ('> 已备份当前版本到 ' + $bk)
+
+  # GitHub 同步必须在覆盖安装目录之前做：更新会整段替换 tools 目录，正在运行的
+  # 这份 update.ps1 也在里面，PowerShell 边读边执行，文件被换掉之后尾部的代码
+  # 就读不到了。这里上传的是解压出来的新版本（$src），内容正是这次要装的东西。
+  Line
+  Sync-GitHub -Source $src -Version $newVer
+  Line
+
   $before = DepsHash $Root
   try {
     # 博士自己放进 renderer\fonts 的字体不在更新包里，先暂存，换完再放回去
@@ -413,8 +423,6 @@ if ((Split-Path -Parent $Zip).TrimEnd('\') -ieq $Root) {
 Line
 Say ('[ OK ] 更新完成，当前版本：' + (Ver)) 'Green'
 Say '       出问题可以双击 rollback.bat 回到上一个版本。'
-Line
-Sync-GitHub
 Line
 MakeShortcuts
 StartPrts
