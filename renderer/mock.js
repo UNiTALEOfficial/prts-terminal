@@ -9,7 +9,7 @@
   const mk = (ids) => ids.map((id) => ({ id, display: P.pretty(id), family: P.family(id).key }));
   let config = {
     providers: [
-      { id: 'p1', name: 'opentech 中转', baseUrl: 'https://api.opentech.top', authMode: 'x-api-key', vendor: 'New API 中转', hasKey: true, keyHint: 'sk-ot…9f2c', fetchedAt: Date.now() - 3600e3, error: '',
+      { id: 'p1', name: '中转服务', baseUrl: 'https://relay.example.com', authMode: 'x-api-key', vendor: 'New API 中转', hasKey: true, keyHint: 'sk-ot…9f2c', fetchedAt: Date.now() - 3600e3, error: '',
         models: mk(['claude-opus-4-1-20250805', 'claude-sonnet-4-5-20250929', 'claude-haiku-4-5-20251001', 'claude-3-7-sonnet-20250219', 'gpt-5-codex', 'gpt-4.1-mini', 'o4-mini', 'gemini-2.5-pro', 'deepseek-r1-0528', 'qwen3-coder-plus', 'glm-4.6', 'kimi-k2-0905-preview']) },
       { id: 'p2', name: 'Anthropic 官方', baseUrl: '', authMode: 'x-api-key', vendor: 'Anthropic 官方', hasKey: true, keyHint: 'sk-ant…a01b', fetchedAt: Date.now() - 86400e3, error: '',
         models: mk(['claude-opus-4-1-20250805', 'claude-sonnet-4-5-20250929', 'claude-haiku-4-5-20251001']) },

@@ -1,19 +1,73 @@
-# PRTS Terminal
+<p align="center">
+  <img src="renderer/assets/logo.png" width="104" alt="PRTS">
+</p>
 
-明日方舟 PRTS 风格的 Claude 桌面客户端。后端是 Anthropic 官方的 Claude Agent SDK，也就是 Claude Code 的 Agent 内核，能力与 Claude 桌面版的 Agent 模式同源：多轮对话、流式输出、读写文件、执行命令、联网检索与抓取、任务规划（TodoWrite）、子代理、计划模式，以及权限审批和向用户提问。
+<h1 align="center">PRTS Terminal</h1>
 
-## 环境要求
+<p align="center">
+  <b>罗德岛终端服务系统</b><br>
+  明日方舟风格的 Claude 桌面客户端，后端是 Anthropic 官方的 Claude Agent SDK
+</p>
 
-1. Windows 10/11
-2. Node.js 18 或更高版本：<https://nodejs.org/>
-3. Git for Windows（Claude Code 在 Windows 上需要用 Git Bash 执行命令）：<https://git-scm.com/download/win>
-4. 你的 API Key（支持官方或第三方中转）
+<p align="center">
+  <img alt="version" src="https://img.shields.io/badge/version-4.2.6-FFB000?style=flat-square&labelColor=191A1E">
+  <img alt="platform" src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-FFB000?style=flat-square&labelColor=191A1E">
+  <img alt="electron" src="https://img.shields.io/badge/Electron-desktop-FFB000?style=flat-square&labelColor=191A1E">
+  <img alt="node" src="https://img.shields.io/badge/Node.js-%E2%89%A518-FFB000?style=flat-square&labelColor=191A1E">
+  <img alt="kernel" src="https://img.shields.io/badge/kernel-Claude%20Agent%20SDK-FFB000?style=flat-square&labelColor=191A1E">
+</p>
 
-## 启动
+<p align="center">
+  <a href="#-它是什么">它是什么</a> ·
+  <a href="#-快速开始">快速开始</a> ·
+  <a href="#-界面">界面</a> ·
+  <a href="#-更新与回滚">更新</a> ·
+  <a href="#-常见问题">常见问题</a>
+</p>
+
+![界面预览](docs/preview.jpg)
+
+---
+
+## 它是什么
+
+PRTS 是一个把 **Claude Code 的 Agent 内核**装进「明日方舟」界面里的 Windows 桌面客户端。后端是 Anthropic 官方发布的 Claude Agent SDK，能力与 Claude 桌面版的 Agent 模式同源：
+
+- 多轮对话、流式输出、思考过程
+- 读写文件、执行命令、联网检索与抓取
+- 任务规划（TodoWrite）、子代理、计划模式
+- 权限审批、向用户提问、上下文压缩
+- 长期记忆：每次作战自动读取 `%APPDATA%\PRTS Terminal\memory\` 里的约定
+
+界面完全按《明日方舟》本体的视觉语言重做：石墨黑的作战面板、骨白的正文、琥珀色的信号。不是给终端套一层皮肤，而是把它重新组织成一套**舰桥仪表盘**——左侧作战记录、中间作战终端、右侧干员与遥测。
+
+## ✨ 特性
+
+| | |
+|---|---|
+| **真正的 Agent 内核** | 背后就是 Claude Code，不是「接了个 API 的聊天框」。工具调用、权限、子代理、计划模式全部可用。 |
+| **多 API 与多模型** | 官方或任意中转都能加，自动侦测鉴权方式、拉取模型列表；模型名自动美化成 `Claude Opus 4.1`。 |
+| **三栏仪表盘** | 作战记录 / 作战终端 / 干员与遥测。理智、缓存命中率、任务目标、系统日志都在右舷实时更新。 |
+| **全息动效层** | 网格、扫描带、巡光、雷达、光标准星，按「满配 / 标准 / 关闭」三档调节，执行中自动加速。 |
+| **信任近似原生** | 开机序列、粒子聚合的罗德岛标志、Web Audio 实时合成的开机配乐，全部原生化，不夹带游戏素材。 |
+| **一键更新与回滚** | 收到更新包双击 `update.bat`，自动备份、覆盖、装依赖、重启；`rollback.bat` 回到上一版。 |
+| **更新即同步** | 每次更新完成后，框架源码自动提交并推送到本仓库，见 [更新与回滚](#-更新与回滚)。 |
+| **数据在本地** | API Key 用 Windows `safeStorage` 加密，设置与作战记录都在 `%APPDATA%`，更新与回滚不碰它们。 |
+
+## 🚀 快速开始
+
+### 环境要求
+
+1. Windows 10 / 11
+2. **Node.js 18 或更高**：<https://nodejs.org/>
+3. **Git for Windows**：Claude Code 在 Windows 上要用 Git Bash 执行命令：<https://git-scm.com/download/win>
+4. 你的 API Key（官方或第三方中转）
+
+### 启动
 
 双击 `启动PRTS.bat`。首次运行会通过国内镜像自动安装依赖，大约需要几分钟。
 
-启动器会直接拉起 `electron.exe` 后立刻关闭自己的窗口，所以任务栏上不会一直挂着一个黑色的命令行窗口；要看日志的话，按 Ctrl+Shift+I 打开开发者工具。
+启动器会拉起 `electron.exe` 后立刻关闭自己的窗口，所以任务栏上不会一直挂着一个黑色的命令行窗口；要看日志的话，按 `Ctrl+Shift+I` 打开开发者工具。
 
 也可以手动启动：
 
@@ -23,7 +77,9 @@ npm install --registry=https://registry.npmmirror.com
 npm start
 ```
 
-首次进入后，打开左下角的「终端设置」，在「API 链路」里点「添加 API」：
+### 配置 API
+
+打开左下角的「终端设置」，在「API 链路」里点「添加 API」：
 
 | 项目 | 说明 |
 |---|---|
@@ -32,13 +88,13 @@ npm start
 | 鉴权方式 | 多数中转用 `x-api-key`。侦测时如果这种方式被拒，程序会自动试另一种。 |
 | API Key | 用 Windows 系统加密（safeStorage）保存在本机。 |
 
-点「保存并侦测」后，PRTS 会识别这是哪家的服务，拉取它的全部模型，过滤掉嵌入、绘图、语音这些不能对话的模型。API 可以加任意多条。所有模型都会出现在「执行」按钮左边的模型选择器里，模型名会自动美化，例如 `claude-opus-4-1-20250805` 显示为「Claude Opus 4.1」。
+点「保存并侦测」后，PRTS 会识别这是哪家的服务，拉取它的全部模型，过滤掉嵌入、绘图、语音这些不能对话的模型。API 可以加任意多条。所有模型都会出现在「执行」按钮左边的模型选择器里，模型名会自动美化。
 
 模型选择器里标「原生」的是 Claude 系模型，可以直接用。标「需中转转换」的是其他家的模型：PRTS 的内核走 Claude 的 Messages 协议，这些模型要中转支持 Claude 格式转换才能用（New API 等中转一般支持），不支持的话会报错。中转没列出的模型，可以在 API 卡片里手动添加模型 ID。
 
 Windows 上执行命令要用 Git Bash。自动检测失败时，在设置里填 `bash.exe` 的路径，例如 `C:\Program Files\Git\bin\bash.exe`。
 
-## 使用
+## ⌨️ 使用
 
 1. 每个「作战」就是一个会话。第一次发送指令前需要选择「部署区域」（工作目录），PRTS 只在该文件夹内工作。作战开始后部署区域会锁定，因为续接会话依赖原来的目录。
 2. 权限模式可以在输入框下方切换：「逐项批准」会在写文件、执行命令前弹出申请；「自动批准文件编辑」只放行编辑类操作；「全部自动执行」不再询问（谨慎使用）；「仅规划，不执行」会先出计划，交给你审批。
@@ -51,7 +107,7 @@ Windows 上执行命令要用 Git Bash。自动检测失败时，在设置里填
 
 想直接预览界面，可以用浏览器打开 `PRTS-界面预览.html`（单文件演示版，模拟了一次完整作战）。
 
-## 界面
+## 🖥️ 界面
 
 2.2.0 起整个界面按《明日方舟》本体的界面语言重做，只用三种颜色：
 
@@ -95,26 +151,21 @@ Windows 上执行命令要用 Git Bash。自动检测失败时，在设置里填
 - **作战许可（新卡片）**：一枚斜贴的规章印章，随「权限」设置换等级——三级审批 `Ⅲ` = 每次读写都要博士确认、二级 `Ⅱ` = 文件编辑自动放行、一级自由裁量 `Ⅰ` = 全部自动执行（转红）、`P` = 仅规划。点开抽屉可以在四档之间直接切换（走设置里同一个选项），已开始的作战会随部署锁定、不允许中途提权。
 - **自适应**：右舷宽度收到 300px 以下时隐藏标题带的英文副标，`sanity-meta` 收成「时长 / 每轮 / 可撑」，1240 与 1080×660 两档都验过不溢出。
 
-
-## 长期记忆
+## 🧠 长期记忆
 
 PRTS 每次作战都会读取 `%APPDATA%\PRTS Terminal\memory\` 里的记忆文件，按其中的偏好和约定办事（比如用中文回复、各门作业的格式）。对它说「记住……」，它会自己新建或更新记忆文件；设置里的「长期记忆」可以查看全部记忆，或打开文件夹手动编辑。每条记忆是一个 `.md` 文件，`MEMORY.md` 是索引。
 
-## 开机动画与标志（2.5.0 重做）
+## 🎬 开机动画与标志
 
-开机时会先满屏高速写代码（系统重构），然后整个画面破碎成粒子，再聚合成罗德岛标志。点击或按任意键可以跳过，设置里也能关掉。
+开机时会先满屏高速写代码（系统重构），然后整个画面破碎成粒子，再聚合成罗德岛标志。点击或按任意键可以跳过，设置里也能关掉。动画在 2.5.0 重做过，加了整层三维空间感（透视地面 + 六边形冲击波 + 十六进制字符瀑布 + 全息地球轨道）。粒子聚合的形状取自 `renderer/assets/logo.png`：想换成别的图案，替换这个文件就行。
 
-2.5.0 给这段动画加了整层三维空间感，全程有一块往远处滚动的透视地面（网格 + 一条橙色中轴导轨）。起手静场有三道压扁的六边形冲击波；系统重构段两侧是十六进制字符瀑布，另有一道竖着扫过全屏的光束；破碎的粒子炸在这块地面上，带放射速度线和滞后半拍的六边形余波；汇聚阶段背后浮出全息地球与三圈倾斜轨道，卫星拖着橙色彗尾在轨道上跑；锁定时有雷达扇区、两道反向转动的虚线准星环、一个慢慢转的十字准星，四角锁定框带一点过冲再扣回来，标志本身由一个椭圆扫描盘从上往下「冲印」出来。字符瀑布每列只画一次（110 毫秒才重绘），所以帧率和 2.4.0 持平。
-
-粒子聚合的形状取自 `renderer/assets/logo.png`。想换成别的图案，替换这个文件就行：透明背景的 PNG 效果最好，颜色较深的笔画会自动显示为骨白色。
-
-## 字体（可选）
+## 🔤 字体（可选）
 
 界面已经按科技风格排版：英文大写、宽字距，数字用展示字体。什么都不装，也会用 Windows 自带的 Bahnschrift 和微软雅黑。
 
 想更接近游戏，可以把下面这些免费字体安装到系统，或按 `renderer/fonts/放字体到这里.txt` 里的文件名放进该文件夹：Orbitron（英文标题和数字）、Rajdhani（英文标签）、HarmonyOS Sans SC（中文）、JetBrains Mono（代码）。程序会自动优先使用。如果装了游戏原版用的 Novecento Wide，也会被识别。
 
-## 更新
+## 🔄 更新与回滚
 
 以后的更新都通过 `update.bat` 完成：
 
@@ -124,7 +175,29 @@ PRTS 每次作战都会读取 `%APPDATA%\PRTS Terminal\memory\` 里的记忆文�
 
 你的 API、设置和作战记录都存放在 `%APPDATA%\PRTS Terminal\`，更新和回滚都不会动它们。
 
-## 打包成安装程序（可选）
+### 源码自动同步
+
+框架源码在 <https://github.com/UNiTALEOfficial/prts-terminal>。
+
+双击「更新 PRTS」完成更新后，更新器会把**这次要安装的框架源码**自动提交并推送到上面这个仓库（见 `tools/github-sync.ps1`）。推送走 GitHub REST API，只传内容变化的文件；推送失败不影响更新本身，只会多打一行黄色提示。
+
+仓库只含框架。以下内容不会上传：`node_modules`、`sounds`（游戏原声，有版权）、`backup`、`prts-update-*.zip`、本机的 `.lnk` 快捷方式、`renderer/fonts` 里你自己放的字体。API Key 和作战记录保存在 `%APPDATA%\PRTS Terminal`，本来就不在项目目录里。
+
+第一次使用时，需要给更新器一个 GitHub 令牌（只要一次）：
+
+1. 在 GitHub 打开 **Settings → Developer settings → Personal access tokens → Tokens (classic) → Generate new token**，勾选 `repo`。
+2. 在安装目录右键打开 PowerShell，运行：
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File tools\set-github-token.ps1
+   ```
+
+   按提示粘贴令牌（输入不回显），脚本会验证它属于哪个账号、有没有这个仓库的写权限，然后用 Windows DPAPI 加密存到 `%APPDATA%\PRTS Terminal\github-token.dat`。
+3. 之后每次更新都会自动使用它。要换令牌或清除，重新运行上面的脚本即可（`-Clear` 只清除）。
+
+令牌只存在本机这个文件里，不写进仓库、不写进设置、不落日志。
+
+## 📦 打包成安装程序（可选）
 
 ```bat
 set ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/
@@ -133,11 +206,38 @@ npm run dist
 
 安装包输出在 `dist/` 目录。
 
-## 数据存放位置
+## 📁 目录结构
 
-设置和作战记录保存在 `%APPDATA%\PRTS Terminal\`（`prts-config.json` 和 `operations\`）。Claude Code 自身的会话转录在 `%USERPROFILE%\.claude\projects\`。
+```
+src/main.js        Electron 主进程：窗口、IPC
+src/agent.js       Agent SDK 封装：流式转发、权限审批、中止
+src/store.js       设置（Key 加密）与作战记录存储
+src/preload.js     安全桥接（window.prts）
+renderer/          PRTS 界面
+  index.html       版式骨架
+  styles.css       基础版式
+  theme.css        配色、PRTS 装饰层
+  fluid.css        流体玻璃
+  deck.css         4.0 甲板版式与仪表件
+  vessel.css       4.1 起舰体涂装
+  app.js / hud.js / boot.js / sound.js / markdown.js / models.js / mock.js
+  assets/          标志与托盘图
+  fonts/           可选字体（占位文件，字体不进仓库）
+tools/             update.ps1（更新器）、github-sync.ps1（自动同步）、build-preview.js
+```
 
-## 常见问题
+想改外观：`theme.css` 管配色与装饰，`fluid.css` 管玻璃，`deck.css` 管甲板版式与仪表件，`vessel.css` 管舰体涂装（这四份都是只覆盖、不改前面的）；`styles.css` 只留基础版式。PRTS 的人设提示词可以在设置里改。
+
+## 🎵 开机音效
+
+- 开机配乐全部由 Web Audio 实时合成，与动画逐段同步（静场 → 系统重构 → 冻结碎裂 → 汇聚 → 标志锁定 → 闸门开启）。曲子的走向照《生命流》写：D 小调 → 降 B → F，钢琴由疏到密，弦乐在底下慢慢铺开，标志锁定那一刻落到 F 大调主和弦。**本仓库不附带任何游戏原声。**
+- 钢琴是加性合成的：八个分音各自衰减、两条琴弦偏 ±1.6 音分出拍音、起音补一点锤击噪声。弦乐是三层锯齿波 + 慢起音 + 颤音，过一道低通。
+- **想直接用《生命流》原曲**：把音频文件放进安装目录的 `sounds` 文件夹，命名成 `boot.mp3`（也支持 .ogg / .m4a / .wav / .flac），或者保持原名——文件名里带「生命流 / life」也会被认出来，文件夹里只有一个音频时也会直接用它。检测到之后合成序曲会整段让开，只留闸门和上线的音效。
+- `sounds` 文件夹不在更新范围内，`update.bat` 不会删除或覆盖它；`renderer/fonts` 里你自己放的字体，更新时也会保留。
+- 「终端设置 → 人格与外观」里可以开关音效、切换配乐（序曲 / 旧版气声）、调音量、试听。
+- 调试：浏览器打开 `renderer/index.html?boott=6000` 可以把开机动画定格在第 6000 毫秒，检查版面。
+
+## ❓ 常见问题
 
 | 现象 | 处理 |
 |---|---|
@@ -150,32 +250,15 @@ npm run dist
 | 单条作战越跑越卡 | 3.7.10 起不再卡：存盘改成只送变动的尾巴（原来每 8 秒把整份 10–20 MB 作战记录跨进程拷一次，一次 120ms 全卡在界面上），作战结束也不再整条重画，进行中还会按节点预算收掉最上面的旧记录。 |
 | 作战结束后看不到战果 | 3.7.10 起每次行动结束都会自动把视角拉到底，战果行和复制按钮就补在回复末尾，中途往上翻着看也会跟着落到底部。 |
 | 觉得界面太花 / 电脑卡 | 设置 → 人格与外观 → 界面质感切成「制式」，去掉玻璃和背景光雾；再把界面动效调成「标准」或「关闭」。 |
+| 更新时提示「没有找到 GitHub 令牌」 | 只影响源码上传，不影响更新。按[源码自动同步](#源码自动同步)跑一次 `tools\set-github-token.ps1`。 |
 
-## 目录结构
+## 🔒 数据存放位置
 
-```
-src/main.js        Electron 主进程：窗口、IPC
-src/agent.js       Agent SDK 封装：流式转发、权限审批、中止
-src/store.js       设置（Key 加密）与作战记录存储
-src/preload.js     安全桥接（window.prts）
-renderer/          PRTS 界面：index.html / styles.css / theme.css / fluid.css / deck.css / vessel.css / app.js / markdown.js / mock.js
-```
+设置和作战记录保存在 `%APPDATA%\PRTS Terminal\`（`prts-config.json`、`operations\`、`memory\`）。Claude Code 自身的会话转录在 `%USERPROFILE%\.claude\projects\`。GitHub 令牌加密后存在 `%APPDATA%\PRTS Terminal\github-token.dat`。
 
-想改外观：配色变量和 PRTS 装饰层在 `renderer/theme.css`，流体玻璃在 `renderer/fluid.css`，4.0.0 的甲板版式与 4.0.1 的仪表件都在 `renderer/deck.css`，4.1.0 起的「舰体涂装」整机版式在 `renderer/vessel.css`（这四份都是只覆盖、不改前面的）；`styles.css` 只留基础版式。PRTS 的人设提示词可以在设置里改。
+---
 
-## 开机音效（1.7.0 起，2.4.0 重写）
-
-- 开机配乐全部由 Web Audio 实时合成，与动画逐段同步（静场 → 系统重构 → 冻结碎裂 → 汇聚 → 标志锁定 → 闸门开启）。曲子的走向照《生命流》写：D 小调 → 降 B → F，钢琴由疏到密，弦乐在底下慢慢铺开，标志锁定那一刻落到 F 大调主和弦。PRTS 不附带任何游戏原声。
-- 钢琴是加性合成的：八个分音各自衰减、两条琴弦偏 ±1.6 音分出拍音、起音补一点锤击噪声。弦乐是三层锯齿波 + 慢起音 + 颤音，过一道低通。
-- **想直接用《生命流》原曲**：把音频文件放进安装目录的 `sounds` 文件夹，命名成 `boot.mp3`（也支持 .ogg / .m4a / .wav / .flac），或者保持原名——文件名里带「生命流 / life」也会被认出来，文件夹里只有一个音频时也会直接用它。检测到之后合成序曲会整段让开，只留闸门和上线的音效。
-- `sounds` 文件夹不在更新范围内，`update.bat` 不会删除或覆盖它；`renderer/fonts` 里你自己放的字体，更新时也会保留。
-- 「终端设置 → 人格与外观」里可以开关音效、切换配乐（序曲 / 旧版气声）、调音量、试听。
-- 调试：浏览器打开 `renderer/index.html?boott=6000` 可以把开机动画定格在第 6000 毫秒，检查版面。
-
-## 源码仓库与自动同步
-
-框架源码在 <https://github.com/UNiTALEOfficial/prts-terminal>。
-
-双击「更新 PRTS」完成更新后，更新器会把这次要安装的框架源码自动提交并推送到上面这个仓库（见 `tools/github-sync.ps1`）。推送走 GitHub REST API，只传内容变化的文件；推送失败不影响更新本身，只会多打一行黄色提示。
-
-仓库只含框架，以下内容不会上传：`node_modules`、`sounds`（游戏原声，有版权）、`backup`、`prts-update-*.zip`、本机的 `.lnk` 快捷方式、`renderer/fonts` 里你自己放的字体。API Key 和作战记录保存在 `%APPDATA%\PRTS Terminal`，本来就不在项目目录里。
+<p align="center">
+  <sub>PRTS · Rhodes Island Pharmaceuticals Inc. — 终端服务系统</sub><br>
+  <sub>本项目的界面与角色设定为同人作品，与鹰角网络无关；仓库不包含任何游戏素材。</sub>
+</p>

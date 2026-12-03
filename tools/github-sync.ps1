@@ -39,11 +39,39 @@ function Excluded([string]$rel) {
   return $false
 }
 
-# 凭据从 Windows 凭据管理器拿，不落任何文件
+# 凭据来源按顺序尝试：
+#   1. 环境变量 PRTS_GITHUB_TOKEN
+#   2. %APPDATA%\PRTS Terminal\github-token.dat —— DPAPI 加密，只有本账户能解，
+#      由 tools/set-github-token.ps1 写入（推荐）
+#   3. 同目录 github-token.txt —— 明文，兼容手写
+#   4. git credential fill —— 在无控制台的进程里 GCM 可能直接卡住或返回空，放最后
+$TokenFile = Join-Path $env:APPDATA 'PRTS Terminal\github-token.dat'
+$PlainFile = Join-Path $env:APPDATA 'PRTS Terminal\github-token.txt'
+
+function ReadDpapi([string]$f) {
+  try {
+    $enc = (Get-Content -LiteralPath $f -Raw).Trim()
+    if (-not $enc) { return '' }
+    $sec = ConvertTo-SecureString $enc
+    $b = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
+    try { return [Runtime.InteropServices.Marshal]::PtrToStringBSTR($b) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($b) }
+  } catch { return '' }
+}
 function GetToken {
+  if ($env:PRTS_GITHUB_TOKEN) { return $env:PRTS_GITHUB_TOKEN.Trim() }
+  if (Test-Path -LiteralPath $TokenFile) {
+    $t = ReadDpapi $TokenFile
+    if ($t) { return $t }
+  }
+  if (Test-Path -LiteralPath $PlainFile) {
+    $t = (Get-Content -LiteralPath $PlainFile -Raw).Trim()
+    if ($t) { return $t }
+  }
   $git = Get-Command git.exe -ErrorAction SilentlyContinue
   if (-not $git) { return '' }
   try {
+    $env:GIT_TERMINAL_PROMPT = '0'
+    $env:GCM_INTERACTIVE = 'never'
     $out = @('protocol=https', 'host=github.com', '') | & $git.Source credential fill 2>$null
     foreach ($l in $out) { if ($l -like 'password=*') { return $l.Substring(9).Trim() } }
   } catch { }
@@ -74,7 +102,11 @@ function BlobSha([byte[]]$b) {
 }
 
 $tok = GetToken
-if (-not $tok) { Say '> 没有找到 GitHub 凭据（git credential），跳过上传。' 'Yellow'; exit 0 }
+if (-not $tok) {
+  Say '> 没有找到 GitHub 令牌，跳过上传。' 'Yellow'
+  Say '  运行 tools\set-github-token.ps1 填一次令牌即可（只在第一次需要）。' 'Yellow'
+  exit 0
+}
 $script:Headers = @{
   Authorization = "Bearer $tok"
   Accept        = 'application/vnd.github+json'
@@ -82,6 +114,7 @@ $script:Headers = @{
 }
 
 # ---------- 本地文件清单 ----------
+try {
 $local = @()
 foreach ($f in (Get-ChildItem -LiteralPath $Root -Recurse -File -Force)) {
   $rel = $f.FullName.Substring($Root.Length + 1).Replace('\', '/')
@@ -154,3 +187,27 @@ if ($parent) {
 }
 
 Say ("[ OK ] 已上传到 GitHub：https://github.com/$Owner/$Repo（" + $msg + '）') 'Green'
+}
+catch {
+  # 更新器靠退出码判断，但真正的原因要打给人看：401/403 是令牌被打回，其余多半是网络。
+  $code = 0
+  try { $code = [int]$_.Exception.Response.StatusCode } catch { }
+  $why = $_.Exception.Message
+  try {
+    $sr = New-Object IO.StreamReader($_.Exception.Response.GetResponseStream())
+    $body = $sr.ReadToEnd(); $sr.Dispose()
+    $j = $body | ConvertFrom-Json
+    if ($j.message) { $why = [string]$j.message }
+  } catch { }
+  switch ($code) {
+    401 { Say '> GitHub 令牌无效或已过期，跳过上传。' 'Yellow'; Say '  重新运行 tools\set-github-token.ps1 换一个令牌。' 'Yellow' }
+    403 { Say '> GitHub 令牌没有这个仓库的写权限，跳过上传。' 'Yellow'; Say ('  ' + $why) 'DarkGray' }
+    404 { Say '> GitHub 上找不到仓库或分支，跳过上传。' 'Yellow' }
+    default {
+      if ($code) { Say ('> GitHub 上传失败（HTTP ' + $code + '），跳过上传。') 'Yellow' }
+      else { Say '> GitHub 上传失败（连不上 api.github.com？），跳过上传。' 'Yellow' }
+      Say ('  ' + $why) 'DarkGray'
+    }
+  }
+  exit 0
+}

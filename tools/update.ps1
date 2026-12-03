@@ -30,8 +30,8 @@ if (-not $RootDir) {
 $Backup = Join-Path $Root 'backup'
 $NpmFlag = Join-Path $Root '.needs-npm'
 # 只有这些会被更新 / 备份 / 回滚；node_modules、backup 和用户的其他文件一律不碰
-$Keep = @('src', 'renderer', 'tools', 'package.json', 'README.md', '启动PRTS.bat', 'rollback.bat', 'PRTS-界面预览.html', 'VERSION', 'prts.ico', '.gitignore', '.gitattributes')
-$Dirs = @('src', 'renderer', 'tools')
+$Keep = @('src', 'renderer', 'tools', 'docs', 'package.json', 'README.md', '启动PRTS.bat', 'rollback.bat', 'PRTS-界面预览.html', 'VERSION', 'prts.ico', '.gitignore', '.gitattributes')
+$Dirs = @('src', 'renderer', 'tools', 'docs')
 $Utf8NoBom = New-Object Text.UTF8Encoding $false
 
 function Say($t, $c = 'Gray') { Write-Host $t -ForegroundColor $c }
