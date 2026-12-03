@@ -171,3 +171,11 @@ renderer/          PRTS 界面：index.html / styles.css / theme.css / fluid.css
 - `sounds` 文件夹不在更新范围内，`update.bat` 不会删除或覆盖它；`renderer/fonts` 里你自己放的字体，更新时也会保留。
 - 「终端设置 → 人格与外观」里可以开关音效、切换配乐（序曲 / 旧版气声）、调音量、试听。
 - 调试：浏览器打开 `renderer/index.html?boott=6000` 可以把开机动画定格在第 6000 毫秒，检查版面。
+
+## 源码仓库与自动同步
+
+框架源码在 <https://github.com/UNiTALEOfficial/prts-terminal>。
+
+双击「更新 PRTS」完成更新后，更新器会把这次要安装的框架源码自动提交并推送到上面这个仓库（见 `tools/github-sync.ps1`）。推送走 GitHub REST API，只传内容变化的文件；推送失败不影响更新本身，只会多打一行黄色提示。
+
+仓库只含框架，以下内容不会上传：`node_modules`、`sounds`（游戏原声，有版权）、`backup`、`prts-update-*.zip`、本机的 `.lnk` 快捷方式、`renderer/fonts` 里你自己放的字体。API Key 和作战记录保存在 `%APPDATA%\PRTS Terminal`，本来就不在项目目录里。
