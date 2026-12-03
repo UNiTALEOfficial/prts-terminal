@@ -245,13 +245,13 @@ function StartPrts {
 # 走 GitHub REST API，因为这台机器上 git 自带的 libcurl 连 github.com:443 会
 # 21 秒超时，而本机 SSH key 属于另一个账号、没有仓库写权限。
 # 上传失败不阻断更新 —— 更新是主业，上传是附带的。
-function Sync-GitHub([string]$Source = '', [string]$Ver = '') {
+function Sync-GitHub([string]$Source = '', [string]$Version = '') {
   if (-not $Source) { $Source = $Root }
-  if (-not $Ver) { $Ver = (Ver) }
+  if (-not $Version) { $Version = (Ver) }
   $sync = Join-Path $Source 'tools\github-sync.ps1'
   if (-not (Test-Path -LiteralPath $sync)) { Say '> 没有找到 tools\github-sync.ps1，跳过上传。' 'Yellow'; return }
   try {
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $sync -Root $Source -Version $Ver
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $sync -Root $Source -Version $Version
   } catch {
     Say ('> GitHub 上传失败，更新不受影响：' + $_.Exception.Message) 'Yellow'
   }
