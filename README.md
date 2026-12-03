@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-4.2.9-FFB000?style=flat-square&labelColor=191A1E">
+  <img alt="version" src="https://img.shields.io/badge/version-4.2.10-FFB000?style=flat-square&labelColor=191A1E">
   <img alt="platform" src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-FFB000?style=flat-square&labelColor=191A1E">
   <img alt="electron" src="https://img.shields.io/badge/Electron-desktop-FFB000?style=flat-square&labelColor=191A1E">
   <img alt="node" src="https://img.shields.io/badge/Node.js-%E2%89%A518-FFB000?style=flat-square&labelColor=191A1E">

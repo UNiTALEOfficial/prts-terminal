@@ -1305,6 +1305,9 @@ body.ark-ui[data-fx="off"] .shell *, body.ark-ui[data-fx="off"] .shell *::before
 .btn-exec small { color: #4a3a12 !important; letter-spacing: .14em; }
 .btn-exec svg { width: 11px; height: 11px; }
 .btn-exec:hover { filter: brightness(1.07); }
+/* 中止和执行互斥、同一位置，盒模型保持同步，切换时整排按钮不会跳。 */
+.btn-abort { padding: 7px 18px 7px 20px; flex: none; }
+.btn-abort b { font-size: 14px; letter-spacing: .14em; }
 .btn-model { border: 1px solid var(--line); background: var(--ink-1); }
 .btn-model:hover, .mdl-wrap.open .btn-model { border-color: var(--bone-3); background: var(--ink-3); }
 .btn-model .mdl-dot { background: var(--amber); box-shadow: none; }
@@ -1519,6 +1522,11 @@ body[data-theme="light"] .layer .dialog { box-shadow: none !important; }
   .btn-exec { padding: 7px 14px 7px 15px; gap: 9px; }
   .btn-exec small { display: none; }
   .btn-exec b { font-size: 13.5px; letter-spacing: .12em; }
+  /* 中止和执行占用同一个位置，窄窗下必须一起收：否则 exec 收成一行 30px、
+     abort 仍留着两行 43px，窗口没铺满时它就会比整排按钮高出一截、往下歪。 */
+  .btn-abort { padding: 7px 14px 7px 15px; }
+  .btn-abort small { display: none; }
+  .btn-abort b { font-size: 13.5px; letter-spacing: .12em; }
   .btn-model { min-width: 150px; max-width: 208px; }
   .btn-zone { min-width: 96px; max-width: 156px; }
   .cmp-hint { display: none; }
@@ -5734,7 +5742,7 @@ body.ark-ui .v-deco { contain: layout paint; }
     </div>
     <div class="boot-strip bot">
       <span class="caution"></span>
-      <span id="bootBuild">Boot sequence  Build 4.2.9</span>
+      <span id="bootBuild">Boot sequence  Build 4.2.10</span>
       <span class="skip">点击任意处跳过</span>
     </div>
   </div>
@@ -6076,7 +6084,7 @@ body.ark-ui .v-deco { contain: layout paint; }
   <span class="vf-grow"></span>
   <span class="vf-tag">PRTS · TERMINAL SERVICE</span>
   <span class="vf-clock" id="vfClock">--:--:--</span>
-  <span class="vf-ver">v4.2.9</span>
+  <span class="vf-ver">v4.2.10</span>
 </footer>
 
 <!-- ========== 权限申请 / 提问 ========== -->
