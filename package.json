@@ -17,22 +17,50 @@
     "electron-builder": "^25.1.8"
   },
   "build": {
-    "appId": "local.prts.terminal",
+    "appId": "io.github.unitaleofficial.prts-terminal",
     "productName": "PRTS Terminal",
+    "copyright": "UNiTALEOfficial",
+    "directories": {
+      "output": "dist"
+    },
     "files": [
       "src/**",
       "renderer/**",
+      "prts.ico",
       "package.json"
     ],
     "asarUnpack": [
       "node_modules/@anthropic-ai/**"
     ],
+    "compression": "maximum",
+    "npmRebuild": false,
+    "electronLanguages": [
+      "zh-CN",
+      "en-US"
+    ],
     "win": {
-      "target": "nsis"
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "prts.ico",
+      "artifactName": "PRTS-Terminal-Setup-${version}.exe"
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "PRTS Terminal",
+      "installerIcon": "prts.ico",
+      "uninstallerIcon": "prts.ico",
+      "deleteAppDataOnUninstall": false
     }
-  }
+  },
+  "author": "UNiTALEOfficial"
 }

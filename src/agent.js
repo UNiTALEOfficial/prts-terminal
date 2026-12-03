@@ -92,13 +92,20 @@ function resolveRuntime() {
   } catch { cli = undefined; }
   if (!cli) {
     // 新版 SDK 不带 cli.js，改用平台原生内核（Windows 上是 claude.exe）。
-    // 打包后它位于 app.asar.unpacked 内，需要显式指定路径。
+    // 打包后它必须在 app.asar.unpacked 里：npm 可能把它放在顶层，也可能嵌在
+    // claude-agent-sdk/node_modules 下，两种都试。asar 里的条目 fs 能看见却 spawn 不了，
+    // 所以打包时只认 unpacked 根。
     try {
-      const exe = path.join(app.getAppPath(), 'node_modules', '@anthropic-ai', 'claude-agent-sdk-' + process.platform + '-' + process.arch,
-        process.platform === 'win32' ? 'claude.exe' : 'claude');
-      if (exe.includes('app.asar')) {
-        const un = exe.replace('app.asar', 'app.asar.unpacked');
-        if (fs.existsSync(un)) return { opts: { pathToClaudeCodeExecutable: un }, env: {}, label: '原生内核（打包版）' };
+      const name = process.platform === 'win32' ? 'claude.exe' : 'claude';
+      const pkg = 'claude-agent-sdk-' + process.platform + '-' + process.arch;
+      const appPath = app.getAppPath();
+      const rootPath = appPath.includes('app.asar') ? appPath.replace('app.asar', 'app.asar.unpacked') : appPath;
+      const cands = [
+        path.join(rootPath, 'node_modules', '@anthropic-ai', pkg, name),
+        path.join(rootPath, 'node_modules', '@anthropic-ai', 'claude-agent-sdk', 'node_modules', '@anthropic-ai', pkg, name)
+      ];
+      for (const c of cands) {
+        if (fs.existsSync(c)) return { opts: { pathToClaudeCodeExecutable: c }, env: {}, label: '原生内核' };
       }
     } catch { /* ignore */ }
     return { opts: {}, env: {}, label: 'SDK 原生内核' };

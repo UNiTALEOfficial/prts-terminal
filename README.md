@@ -56,14 +56,27 @@ PRTS 是一个把 **Claude Code 的 Agent 内核**装进「明日方舟」界面
 
 ## 🚀 快速开始
 
-### 环境要求
+### 方式一：安装包（推荐）
+
+到 [Releases](https://github.com/UNiTALEOfficial/prts-terminal/releases/latest) 下载 `PRTS-Terminal-Setup-x.y.z.exe`，双击安装。
+
+- 装到 `%LOCALAPPDATA%\Programs\PRTS Terminal`，**不需要管理员权限**，也不需要先装 Node.js 或 Git
+- 会自动创建桌面与开始菜单快捷方式
+- 首次启动 Windows 可能提示「已保护你的电脑」（安装包没有代码签名），点「更多信息 → 仍要运行」
+- 设置、API Key 和作战记录在 `%APPDATA%\PRTS Terminal`，卸载不会删除
+
+装完直接跳到下面的 [配置 API](#配置-api)。
+
+### 方式二：从源码运行
+
+#### 环境要求
 
 1. Windows 10 / 11
 2. **Node.js 18 或更高**：<https://nodejs.org/>
 3. **Git for Windows**：Claude Code 在 Windows 上要用 Git Bash 执行命令：<https://git-scm.com/download/win>
 4. 你的 API Key（官方或第三方中转）
 
-### 启动
+#### 启动
 
 双击 `启动PRTS.bat`。首次运行会通过国内镜像自动安装依赖，大约需要几分钟。
 
@@ -167,11 +180,11 @@ PRTS 每次作战都会读取 `%APPDATA%\PRTS Terminal\memory\` 里的记忆文�
 
 ## 🔄 更新与回滚
 
-以后的更新都通过 `update.bat` 完成：
+- **安装包版**：直接下载新版本的 `PRTS-Terminal-Setup-x.y.z.exe` 再装一遍即可覆盖升级，设置和作战记录都保留。
+- **源码版**：把收到的更新包 `prts-update-x.y.z.zip` 放进安装文件夹或「下载」文件夹（也可以直接拖到 `update.bat` 上），然后：
 
-1. 把收到的更新包 `prts-update-x.y.z.zip` 放进安装文件夹、「下载」文件夹或桌面（任选一个），也可以直接拖到 `update.bat` 上。
-2. 双击 `update.bat`。它会自动关闭 PRTS，备份当前版本，覆盖新文件；依赖有变化时会自动 `npm install`，最后重新打开 PRTS。
-3. 更新后出问题，双击 `rollback.bat` 就能回到上一个版本。备份保存在 `backup\` 文件夹里，最多保留 5 份。
+1. 双击 `update.bat`。它会自动关闭 PRTS，备份当前版本，覆盖新文件；依赖有变化时会自动 `npm install`，最后重新打开 PRTS。
+2. 更新后出问题，双击 `rollback.bat` 就能回到上一个版本。备份保存在 `backup\` 文件夹里，最多保留 5 份。
 
 你的 API、设置和作战记录都存放在 `%APPDATA%\PRTS Terminal\`，更新和回滚都不会动它们。
 
