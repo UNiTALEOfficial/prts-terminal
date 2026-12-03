@@ -16,7 +16,7 @@
       { id: 'p3', name: 'DeepSeek', baseUrl: 'https://api.deepseek.com/anthropic', authMode: 'x-api-key', vendor: 'DeepSeek 官方', hasKey: true, keyHint: 'sk-ds…77e0', fetchedAt: 0, error: 'HTTP 404：not found', models: [] }
     ],
     active: { providerId: 'p1', model: 'claude-sonnet-4-5-20250929' },
-    fastModel: '', maxThinkingTokens: 0, contextWindow: 200000, permissionMode: 'default', defaultCwd: 'D:\\Rhodes\\workspace',
+    fastModel: '', maxThinkingTokens: 0, contextWindow: 200000, permissionMode: 'default', defaultCwd: 'D:\\Workspace',
     gitBashPath: '', systemAppend: '你是 PRTS……', bootAnimation: !/noboot/.test(location.search), fx: 'full', score: 'lifeline', theme: /dark/.test(location.search) ? 'dark' : 'light', hasKey: true,
     defaultSystemAppend: '你是 PRTS……'
   };
@@ -146,11 +146,11 @@
       test: async () => ({ ok: true, status: 200, ms: 500, body: '' })
     },
     fs: {
-      pickFolder: async () => 'D:\\Rhodes\\workspace',
-      pickFiles: async () => ['D:\\Rhodes\\workspace\\notes.md'],
+      pickFolder: async () => 'D:\\Workspace',
+      pickFiles: async () => ['D:\\Workspace\\notes.md'],
       openPath: async () => '',
       dirsExist: async (list) => list.map((p) => !/old/i.test(p)),
-      saveAttachment: async (name) => 'D:\\Rhodes\\workspace\\' + name,
+      saveAttachment: async (name) => 'D:\\Workspace\\' + name,
       thumb: async () => '',
       pathForFile: (f) => f.name
     },
@@ -177,8 +177,8 @@
 
   // 预置两条历史作战，便于预览侧栏
   const t = Date.now();
-  [['1024-K3', '把 CS181 作业的测试用例跑一遍', t - 86400000 * 2], ['1025-R7', '搜索本周的 AI 新闻，整理成中文简报', t - 86400000]].forEach(([code, title, ts], i) => {
-    sessions.set('h' + i, { id: 'h' + i, code, title, cwd: 'D:\\Rhodes\\workspace', sdkSessionId: 'x', createdAt: ts, updatedAt: ts,
+  [['1024-K3', '把项目的测试用例跑一遍', t - 86400000 * 2], ['1025-R7', '搜索本周的 AI 新闻，整理成中文简报', t - 86400000]].forEach(([code, title, ts], i) => {
+    sessions.set('h' + i, { id: 'h' + i, code, title, cwd: 'D:\\Workspace', sdkSessionId: 'x', createdAt: ts, updatedAt: ts,
       usage: i === 0
         ? { in: 52000, out: 3100, turns: 6, context: 41000, ctxIn: 41000, ctxCacheRead: 33000, ctxCacheCreate: 4000, cacheRead: 33000, cacheCreate: 9000, cacheTracked: 1 }
         : { in: 9200, out: 640, turns: 1, context: 9200, ctxIn: 9200, ctxCacheRead: 0, ctxCacheCreate: 7000, cacheRead: 0, cacheCreate: 7000, cacheTracked: 1 },
@@ -188,7 +188,7 @@
   });
 
   // 第三条模拟 3.2.0 之前的老存档：没有 ctxIn / 缓存字段
-  sessions.set('h2', { id: 'h2', code: '1023-L1', title: '旧作战（没有上下文记录）', cwd: 'D:\Rhodes\workspace',
+  sessions.set('h2', { id: 'h2', code: '1023-L1', title: '旧作战（没有上下文记录）', cwd: 'D:\\Workspace',
     sdkSessionId: 'x', createdAt: t - 86400000 * 5, updatedAt: t - 86400000 * 5,
     usage: { in: 86000, out: 4200, turns: 9, context: 0 }, todos: [], permMode: 'default',
     items: [{ kind: 'user', text: '旧作战', files: [], ts: t - 86400000 * 5 }, { kind: 'ai', ts: t - 86400000 * 5, blocks: [{ type: 'text', text: '旧记录。' }], result: { ms: 9000, turns: 9 } }] });
