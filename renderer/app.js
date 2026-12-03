@@ -2339,6 +2339,7 @@
         // 输入框里用原生 I 型光标，准星整套让位，免得两套指针打架
         const typing = !!(e.target instanceof Element && e.target.closest('input, textarea, [contenteditable=""], [contenteditable="true"]'));
         curFx.classList.toggle('typing', typing);
+        document.body.classList.toggle('typing', typing);
         px('--mx', cx); px('--my', cy);
         curFx.classList.add('on', 'live');
         clearTimeout(liveT);

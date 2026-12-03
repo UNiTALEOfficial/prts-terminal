@@ -1346,12 +1346,15 @@ body.ark-ui .v-curfx {
   transition: opacity .22s;
 }
 body.ark-ui .v-curfx.on { opacity: 1; }
-/* 输入框里退回原生 I 型光标 */
+/* 输入框里只留原生 I 型光标：准星的环、十字虚线、流体柔光全部让位。
+   .live 那条坐标轴规则在文件后面、特异性相同，所以这里必须 !important；
+   柔光 .holo-cursor 在 fluid.css 里带两个属性选择器 + .on，也比这里高。 */
 body.ark-ui .v-curfx.typing .vd-dot,
 body.ark-ui .v-curfx.typing .vd-ring,
 body.ark-ui .v-curfx.typing .vd-lens,
 body.ark-ui .v-curfx.typing .vd-x,
-body.ark-ui .v-curfx.typing .vd-h { opacity: 0; }
+body.ark-ui .v-curfx.typing .vd-h { opacity: 0 !important; }
+body.ark-ui.typing .holo-cursor { opacity: 0 !important; }
 body.ark-ui[data-fx="off"] .v-curfx { display: none !important; }
 /* 对话框打开时浮层自己会接住鼠标，准星让位（下拉弹层不在此列：它们只盖住
    一小块，准星在下面继续跟手，弹层本身用原生光标） */
