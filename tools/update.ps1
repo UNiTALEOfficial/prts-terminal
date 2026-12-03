@@ -1,8 +1,32 @@
 ﻿# PRTS Terminal 更新器：由 update.bat / rollback.bat 调用
-param([string]$Zip = '', [switch]$Rollback, [switch]$Force)
+param([string]$Zip = '', [switch]$Rollback, [switch]$Force, [string]$RootDir = '')
 $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
-$Root = (Split-Path -Parent $PSScriptRoot).TrimEnd('\')
+$Root = if ($RootDir) { $RootDir.TrimEnd('\') } else { (Split-Path -Parent $PSScriptRoot).TrimEnd('\') }
+
+# 更新过程会整段替换 tools 目录，包括正在运行的这份 update.ps1。PowerShell 是
+# 边读边执行的，文件被换掉之后尾部的 GitHub 同步和「重启 PRTS」就读不到了 ——
+# 表现是更新成功、但后面的步骤一声不响地没了。所以一开始先把自身复制到临时
+# 目录，再从那里跑完整流程（-RootDir 把安装位置带过去）。
+if (-not $RootDir) {
+  try {
+    Get-ChildItem -LiteralPath $env:TEMP -Filter 'prts-upd-*.ps1' -File -ErrorAction SilentlyContinue |
+      Where-Object { $_.LastWriteTime -lt (Get-Date).AddHours(-2) } |
+      Remove-Item -Force -ErrorAction SilentlyContinue
+    $self = Join-Path $env:TEMP ('prts-upd-' + [guid]::NewGuid().ToString('N') + '.ps1')
+    Copy-Item -LiteralPath $PSCommandPath -Destination $self -Force
+    $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $self, '-RootDir', $Root)
+    if ($Zip) { $a += @('-Zip', $Zip) }
+    if ($Rollback) { $a += '-Rollback' }
+    if ($Force) { $a += '-Force' }
+    & powershell.exe @a
+    $code = $LASTEXITCODE
+    Remove-Item -LiteralPath $self -Force -ErrorAction SilentlyContinue
+    exit $code
+  } catch {
+    # 临时目录不可写就只能原地跑：更新照常，尾部步骤的可靠性另说
+  }
+}
 $Backup = Join-Path $Root 'backup'
 $NpmFlag = Join-Path $Root '.needs-npm'
 # 只有这些会被更新 / 备份 / 回滚；node_modules、backup 和用户的其他文件一律不碰
@@ -127,7 +151,7 @@ function StopPrts {
   return (-not @(PrtsProcs).Count)
 }
 function ElevateSelf {
-  $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath)
+  $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath, '-RootDir', $Root)
   if ($Zip) { $argList += @('-Zip', $Zip) }
   if ($Rollback) { $argList += '-Rollback' }
   if ($Force) { $argList += '-Force' }
