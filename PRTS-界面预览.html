@@ -5336,14 +5336,16 @@ body.ark-ui:has(.layer:not([hidden])) .v-curfx { opacity: 0 !important; }
 body.ark-ui.has-curfx:not([data-fx="off"]) :is(.shell, .vessel-foot),
 body.ark-ui.has-curfx:not([data-fx="off"]) :is(.shell, .vessel-foot) :not(.mdl-pop):not(.mdl-pop *),
 body.ark-ui.has-curfx:not([data-fx="off"]) :is(.tb-win, .tb-win *) { cursor: none; }
-/* 输入框保留 I 型光标：打字时位置要看准，准星环在这里只是装饰。
-   上面那条隐藏规则带了好几个 :not()，优先级比这里高，不加 !important 的话
-   输入框也会被 cursor:none 吃掉，整窗只剩准星。 */
-body.ark-ui.has-curfx:not([data-fx="off"]) :is(
+/* 输入框里也藏掉系统光标：这里不再退回原生 I 型，而是由 .vd-beam 画一支
+   琥珀 I 型（见下方）。上面那条隐藏规则带了好几个 :not()，优先级更高，
+   不加 !important 的话输入框会被 cursor:none 吃掉，系统箭头就又冒出来了。
+   弹层（.mdl-pop）要排除在外：它压在准星上面，自绘光标被挡住，
+   那里只能继续用原生 I 型。 */
+body.ark-ui.has-curfx:not([data-fx="off"]) :not(.mdl-pop):not(.mdl-pop *) :is(
   input:not([type]), input[type="text"], input[type="search"], input[type="password"],
   input[type="number"], input[type="email"], input[type="url"], input[type="tel"],
   textarea, [contenteditable=""], [contenteditable="true"]
-) { cursor: text !important; }
+) { cursor: none !important; }
 /* 弹层里把原生光标放回来：cursor 是继承属性，.shell 上的 none 会一路传进
    .mdl-pop，光靠「不匹配隐藏规则」救不回来，必须显式改。 */
 body.ark-ui.has-curfx:not([data-fx="off"]) :is(.mdl-pop, .mdl-pop *) { cursor: auto; }
@@ -5394,6 +5396,29 @@ body.ark-ui .vd-dot {
   box-shadow: 0 0 8px 1px rgba(var(--amber-rgb), .8) !important;
   transform: translate3d(var(--mx, -99px), var(--my, -99px), 0);
 }
+/* --- 文本光标：指针落在输入框里时，准星整支换成琥珀 I 型光标 ---
+   系统光标在这里已经被藏掉了（cursor:none），如果只把准星部件关掉，
+   输入框上就什么都不剩。所以另画一支：1px 竖杆 + 上下两道横臂，
+   和准星共用 --mx / --my，跟手程度一样。 */
+body.ark-ui .vd-beam {
+  position: absolute;
+  left: -6px; top: -11px;
+  width: 12px; height: 22px;
+  opacity: 0;
+  background:
+    linear-gradient(var(--amber), var(--amber)) center / 1px 100% no-repeat,
+    linear-gradient(var(--amber), var(--amber)) center top / 8px 1px no-repeat,
+    linear-gradient(var(--amber), var(--amber)) center bottom / 8px 1px no-repeat;
+  filter: drop-shadow(0 0 3px rgba(var(--amber-rgb), .75));
+  transform: translate3d(var(--mx, -99px), var(--my, -99px), 0);
+  will-change: transform;
+  transition: opacity .12s;
+}
+body.ark-ui .v-curfx.typing .vd-beam { opacity: 1; }
+body.ark-ui[data-theme="light"] .vd-beam {
+  filter: drop-shadow(0 0 2px rgba(var(--amber-rgb), .55));
+}
+
 body.ark-ui .vd-ring {
   position: absolute;
   left: -15px; top: -15px;
@@ -5679,6 +5704,7 @@ body.ark-ui .v-deco { contain: layout paint; }
   <i class="vd-h"></i>
   <i class="vd-lens"></i>
   <i class="vd-dot"></i>
+  <i class="vd-beam"></i>
   <span class="vd-ring" id="vRing"><u></u></span>
   <i class="vd-marq" id="vMarq"><b id="vMarqCnt"></b></i>
 </div>
@@ -5708,7 +5734,7 @@ body.ark-ui .v-deco { contain: layout paint; }
     </div>
     <div class="boot-strip bot">
       <span class="caution"></span>
-      <span id="bootBuild">Boot sequence  Build 4.2.8</span>
+      <span id="bootBuild">Boot sequence  Build 4.2.9</span>
       <span class="skip">点击任意处跳过</span>
     </div>
   </div>
@@ -6050,7 +6076,7 @@ body.ark-ui .v-deco { contain: layout paint; }
   <span class="vf-grow"></span>
   <span class="vf-tag">PRTS · TERMINAL SERVICE</span>
   <span class="vf-clock" id="vfClock">--:--:--</span>
-  <span class="vf-ver">v4.2.8</span>
+  <span class="vf-ver">v4.2.9</span>
 </footer>
 
 <!-- ========== 权限申请 / 提问 ========== -->
