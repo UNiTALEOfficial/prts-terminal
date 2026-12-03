@@ -1,7 +1,7 @@
 {
   "name": "prts-terminal",
   "productName": "PRTS Terminal",
-  "version": "4.2.6",
+  "version": "4.2.7",
   "description": "PRTS 风格的 Claude Agent 桌面客户端（基于 Claude Agent SDK）",
   "main": "src/main.js",
   "private": true,
