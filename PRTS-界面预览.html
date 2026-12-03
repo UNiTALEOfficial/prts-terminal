@@ -6069,7 +6069,7 @@ body.ark-ui .v-deco { contain: layout paint; }
         <div id="provEdit" class="prov-edit" hidden>
           <div class="pe-h"><b id="peTitle">新增链路</b><small>Uplink editor</small></div>
           <div class="row-2">
-            <label>名称（可留空，自动用域名）<input id="peName" autocomplete="off" placeholder="例如：opentech 中转"></label>
+            <label>名称（可留空，自动用域名）<input id="peName" autocomplete="off" placeholder="例如：中转服务"></label>
             <label>鉴权方式
               <select id="peAuth">
                 <option value="x-api-key">x-api-key（多数中转）</option>
@@ -6457,9 +6457,9 @@ body.ark-ui .v-deco { contain: layout paint; }
   const mk = (ids) => ids.map((id) => ({ id, display: P.pretty(id), family: P.family(id).key }));
   let config = {
     providers: [
-      { id: 'p1', name: '中转服务', baseUrl: 'https://relay.example.com', authMode: 'x-api-key', vendor: 'New API 中转', hasKey: true, keyHint: 'sk-ot…9f2c', fetchedAt: Date.now() - 3600e3, error: '',
+      { id: 'p1', name: '中转服务', baseUrl: 'https://relay.example.com', authMode: 'x-api-key', vendor: 'New API 中转', hasKey: true, keyHint: 'sk-ex…9f2c', fetchedAt: Date.now() - 3600e3, error: '',
         models: mk(['claude-opus-4-1-20250805', 'claude-sonnet-4-5-20250929', 'claude-haiku-4-5-20251001', 'claude-3-7-sonnet-20250219', 'gpt-5-codex', 'gpt-4.1-mini', 'o4-mini', 'gemini-2.5-pro', 'deepseek-r1-0528', 'qwen3-coder-plus', 'glm-4.6', 'kimi-k2-0905-preview']) },
-      { id: 'p2', name: 'Anthropic 官方', baseUrl: '', authMode: 'x-api-key', vendor: 'Anthropic 官方', hasKey: true, keyHint: 'sk-ant…a01b', fetchedAt: Date.now() - 86400e3, error: '',
+      { id: 'p2', name: 'Anthropic 官方', baseUrl: '', authMode: 'x-api-key', vendor: 'Anthropic 官方', hasKey: true, keyHint: 'sk-an…a01b', fetchedAt: Date.now() - 86400e3, error: '',
         models: mk(['claude-opus-4-1-20250805', 'claude-sonnet-4-5-20250929', 'claude-haiku-4-5-20251001']) },
       { id: 'p3', name: 'DeepSeek', baseUrl: 'https://api.deepseek.com/anthropic', authMode: 'x-api-key', vendor: 'DeepSeek 官方', hasKey: true, keyHint: 'sk-ds…77e0', fetchedAt: 0, error: 'HTTP 404：not found', models: [] }
     ],

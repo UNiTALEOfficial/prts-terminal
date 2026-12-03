@@ -25,7 +25,7 @@ function lcsLen(a, b) {
 
 // 0~1。大小写不同直接算同一个名字（Windows 不区分大小写）。
 // 别用「LCS / 较短名字」：那样 `X转QQ` 对 `QQ` 会拿满分（两个字全被包含），
-// 而真正的新名字 `XToQQ` 反而只有 0.75 —— 现实中 D:\Programm Flies\ 下确实同时
+// 而真正的新名字 `XToQQ` 反而只有 0.75 —— 现实中同一个目录下确实同时
 // 躺着 QQ 和 XToQQ，第一次实跑就选错了。改成覆盖率 × 长度接近度。
 function nameSim(a, b) {
   const A = String(a).toLowerCase(), B = String(b).toLowerCase();
