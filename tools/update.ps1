@@ -6,7 +6,7 @@ $Root = (Split-Path -Parent $PSScriptRoot).TrimEnd('\')
 $Backup = Join-Path $Root 'backup'
 $NpmFlag = Join-Path $Root '.needs-npm'
 # 只有这些会被更新 / 备份 / 回滚；node_modules、backup 和用户的其他文件一律不碰
-$Keep = @('src', 'renderer', 'tools', 'package.json', 'README.md', '启动PRTS.bat', 'rollback.bat', 'PRTS-界面预览.html', 'VERSION', 'prts.ico')
+$Keep = @('src', 'renderer', 'tools', 'package.json', 'README.md', '启动PRTS.bat', 'rollback.bat', 'PRTS-界面预览.html', 'VERSION', 'prts.ico', '.gitignore', '.gitattributes')
 $Dirs = @('src', 'renderer', 'tools')
 $Utf8NoBom = New-Object Text.UTF8Encoding $false
 
@@ -216,6 +216,21 @@ function StartPrts {
   }
 }
 
+# ---------- GitHub 同步 ----------
+# 博士双击「更新 PRTS」= 更新 + 上传。真正的上传在 tools/github-sync.ps1：
+# 走 GitHub REST API，因为这台机器上 git 自带的 libcurl 连 github.com:443 会
+# 21 秒超时，而本机 SSH key 属于另一个账号、没有仓库写权限。
+# 上传失败不阻断更新 —— 更新是主业，上传是附带的。
+function Sync-GitHub {
+  $sync = Join-Path $Root 'tools\github-sync.ps1'
+  if (-not (Test-Path -LiteralPath $sync)) { Say '> 没有找到 tools\github-sync.ps1，跳过上传。' 'Yellow'; return }
+  try {
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $sync -Root $Root -Version (Ver)
+  } catch {
+    Say ('> GitHub 上传失败，更新不受影响：' + $_.Exception.Message) 'Yellow'
+  }
+}
+
 Say ''
 Say '  PRTS TERMINAL  //  UPDATE SEQUENCE' 'Yellow'
 Line
@@ -374,6 +389,9 @@ if ((Split-Path -Parent $Zip).TrimEnd('\') -ieq $Root) {
 Line
 Say ('[ OK ] 更新完成，当前版本：' + (Ver)) 'Green'
 Say '       出问题可以双击 rollback.bat 回到上一个版本。'
+Line
+Sync-GitHub
+Line
 MakeShortcuts
 StartPrts
 exit 0

@@ -4139,6 +4139,11 @@ body.ark-ui .sidebar {
   background: var(--ink-1);
 }
 
+/* 新建作战：机箱底色的竖牌 + 一道信号色竖轨。
+   这里曾经整块填信号色，于是和正上方 244×53 的品牌板（也是整块信号色）
+   变成左上角两块一样大的色卡 —— 只有赤色 / 深海拔成深色时还看得过去。
+   现在一律不再整块填色：信号色只留在竖轨、标题字、加号框和悬停底纹上，
+   品牌板成为左舷唯一的实心色块。 */
 body.ark-ui .sidebar .btn-new,
 body.ark-ui[data-theme="dark"] .sidebar .btn-new {
   margin: 0;
@@ -4146,31 +4151,34 @@ body.ark-ui[data-theme="dark"] .sidebar .btn-new {
   min-height: 60px;
   gap: 12px;
   border: 0;
-  border-left: 0;
+  border-left: 3px solid var(--amber);
+  border-bottom: 1px solid var(--v-seam);
   border-radius: 0;
   clip-path: polygon(0 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%);
-  background: var(--amber);
-  color: #0b0b0c;
+  background: transparent;
+  color: var(--bone);
 }
 body.ark-ui .sidebar .btn-new:hover,
 body.ark-ui[data-theme="dark"] .sidebar .btn-new:hover {
-  background: var(--amber);
-  filter: brightness(1.07);
+  background: rgba(var(--amber-rgb), .13);
+  filter: none;
 }
-body.ark-ui .sidebar .btn-new b { color: #0b0b0c; font-size: 14px; letter-spacing: .08em; }
+body.ark-ui .sidebar .btn-new b { color: var(--amber); font-size: 14px; letter-spacing: .08em; }
 body.ark-ui .sidebar .btn-new small,
-body.ark-ui[data-theme="dark"] .sidebar .btn-new small { color: rgba(11, 11, 12, .58) !important; }
+body.ark-ui[data-theme="dark"] .sidebar .btn-new small { color: var(--bone-3) !important; }
 body.ark-ui .sidebar .btn-new .plus,
 body.ark-ui[data-theme="dark"] .sidebar .btn-new .plus {
   order: 3;
   margin-left: auto;
   width: 28px; height: 28px;
-  border: 0;
-  background: rgba(11, 11, 12, .13);
-  color: #0b0b0c;
+  border: 1px solid rgba(var(--amber-rgb), .55);
+  background: transparent;
+  color: var(--amber);
 }
 body.ark-ui .sidebar .btn-new:hover .plus,
-body.ark-ui[data-theme="dark"] .sidebar .btn-new:hover .plus { background: rgba(11, 11, 12, .22); }
+body.ark-ui[data-theme="dark"] .sidebar .btn-new:hover .plus {
+  background: rgba(var(--amber-rgb), .18);
+}
 
 /* 栏目标题：整条反色板，顶到两边 */
 body.ark-ui .sidebar .sec-h {
@@ -4283,34 +4291,9 @@ body.ark-ui .sidebar .op-item .when::before,
 body.ark-ui .sidebar .op-item .when::after { display: none; }
 
 /* ---------------------------------------------------------
-   深海 / 赤色：这两套信号色比琥珀亮得多，整幅填色会在暗色机箱里
-   变成两块刺眼的色卡（深海那种荧光青尤其像贴上去的）。所以左舷
-   这两块面积最大的填色位改回机箱底色，信号色只留一道竖轨和小字。
+   赤色 / 深海：信号色本身就是亮色，选中行那一整块填色会像贴上去的色卡，
+   改回机箱底色 + 一道竖轨（新建作战在 4.2.3 已经全局改成这种写法）。
    --------------------------------------------------------- */
-body.ark-ui[data-scheme="crimson"] .sidebar .btn-new,
-body.ark-ui[data-scheme="abyss"] .sidebar .btn-new {
-  background: var(--ink-2);
-  color: var(--amber);
-  border-bottom: 3px solid rgba(var(--amber-rgb), .55);
-}
-body.ark-ui[data-scheme="crimson"] .sidebar .btn-new:hover,
-body.ark-ui[data-scheme="abyss"] .sidebar .btn-new:hover {
-  background: var(--ink-3);
-  filter: none;
-}
-body.ark-ui[data-scheme="crimson"] .sidebar .btn-new b,
-body.ark-ui[data-scheme="abyss"] .sidebar .btn-new b { color: var(--amber); }
-body.ark-ui[data-scheme="crimson"] .sidebar .btn-new small,
-body.ark-ui[data-scheme="abyss"] .sidebar .btn-new small { color: var(--bone-3) !important; }
-body.ark-ui[data-scheme="crimson"] .sidebar .btn-new .plus,
-body.ark-ui[data-scheme="abyss"] .sidebar .btn-new .plus {
-  background: rgba(var(--amber-rgb), .14);
-  color: var(--amber);
-}
-body.ark-ui[data-scheme="crimson"] .sidebar .btn-new:hover .plus,
-body.ark-ui[data-scheme="abyss"] .sidebar .btn-new:hover .plus {
-  background: rgba(var(--amber-rgb), .24);
-}
 /* 竖轨用 inset 阴影画（占位不推移文字）。theme.css 有一句
    `.shell *:not(:focus-visible){box-shadow:none !important}`，所以必须带 !important。 */
 body.ark-ui[data-scheme="crimson"] .sidebar .op-item.active,
@@ -5317,9 +5300,12 @@ body.ark-ui[data-theme="light"] .vd-eq { opacity: .2; }
 /* 整层盖在中舱上（高于正文、低于浮层），只画不接事件；
    系统光标在 .stage 里藏起来，由这里的准星代替（表单控件/按钮仍保留原生光标）。 */
 body.ark-ui .v-curfx {
-  position: absolute;
+  /* 4.2.4 起这一层挂在 body 上、铺满整个窗口：左舷 / 中舱 / 右舷 / 顶栏 / 底带
+     都能用准星，不再只在中舱里。44 号压在机箱（shell 与底带 40）之上、
+     两个下拉弹层（45）和对话框（50）之下，弹层打开时准星自然被盖住。 */
+  position: fixed;
   inset: 0;
-  z-index: 5;
+  z-index: 44;
   overflow: hidden;
   pointer-events: none;
   opacity: 0;
@@ -5333,14 +5319,27 @@ body.ark-ui .v-curfx.typing .vd-lens,
 body.ark-ui .v-curfx.typing .vd-x,
 body.ark-ui .v-curfx.typing .vd-h { opacity: 0; }
 body.ark-ui[data-fx="off"] .v-curfx { display: none !important; }
-/* 对话框打开时浮层自己会接住鼠标，准星让位 */
+/* 对话框打开时浮层自己会接住鼠标，准星让位（下拉弹层不在此列：它们只盖住
+   一小块，准星在下面继续跟手，弹层本身用原生光标） */
 body.ark-ui:has(.layer:not([hidden])) .v-curfx { opacity: 0 !important; }
-body.ark-ui.has-curfx:not([data-fx="off"]) .stage { cursor: none; }
+/* 准星接管整个机箱：三栏、底带、顶栏里的按钮。右键菜单与对话框是浮在
+   准星层之上的独立窗口（它们不在 .shell 里），仍用原生光标。
+   顶栏本身是窗口拖拽区（-webkit-app-region: drag），鼠标事件到不了页面、
+   系统会在那里画原生箭头，所以它不藏光标 —— 准星进到那一条时由 mouseleave
+   收起来，两边不会打架。
+   模型 / 部署区域两个下拉弹层虽然长在 .shell 里，但它们是 z-index 45 的
+   固定层，压在准星（44）上面 —— 弹层里藏掉系统光标的话，那里就既没有指针
+   也没有准星，所以 .mdl-pop 整棵子树放回原生光标。 */
+body.ark-ui.has-curfx:not([data-fx="off"]) :is(.shell, .vessel-foot),
+body.ark-ui.has-curfx:not([data-fx="off"]) :is(.shell, .vessel-foot) :not(.mdl-pop):not(.mdl-pop *),
+body.ark-ui.has-curfx:not([data-fx="off"]) :is(.tb-win, .tb-win *) { cursor: none; }
 /* 输入框保留 I 型光标：打字时位置要看准，准星环在这里只是装饰 */
-body.ark-ui.has-curfx:not([data-fx="off"]) .stage :is(input, textarea) { cursor: text; }
-/* 其余控件一律交给准星：光标属性是继承的，只有按钮/可点元素自己写的 pointer 会在
-   继承之上，指到按钮上会「原生箭头又冒出来」，看着闪 —— 一并压成 none。 */
-body.ark-ui.has-curfx:not([data-fx="off"]) .stage :is(button, a, select, summary, .op-card, .op-wave, .sh-load, .v-cursor, .feed-more) { cursor: none; }
+body.ark-ui.has-curfx:not([data-fx="off"]) :is(.shell, .vessel-foot) :is(input, textarea, [contenteditable]) { cursor: text; }
+/* 弹层里把原生光标放回来：cursor 是继承属性，.shell 上的 none 会一路传进
+   .mdl-pop，光靠「不匹配隐藏规则」救不回来，必须显式改。 */
+body.ark-ui.has-curfx:not([data-fx="off"]) :is(.mdl-pop, .mdl-pop *) { cursor: auto; }
+body.ark-ui.has-curfx:not([data-fx="off"]) :is(.mdl-pop, .mdl-pop *) :is(a, button, select, .mp-item, .zp-item) { cursor: pointer; }
+body.ark-ui.has-curfx:not([data-fx="off"]) :is(.mdl-pop, .mdl-pop *) :is(input, textarea) { cursor: text; }
 
 /* --- 坐标轴：横竖两条虚线，跟着光标走，停手 1.4 秒后淡出 --- */
 body.ark-ui .vd-x,
@@ -5351,13 +5350,13 @@ body.ark-ui .vd-h {
   will-change: transform;
 }
 body.ark-ui .vd-x {
-  left: 0; top: 56px; bottom: 170px;
+  left: 0; top: 0; bottom: 0;
   width: 1px;
   background: linear-gradient(180deg, transparent, rgba(var(--amber-rgb), .26) 10%, rgba(var(--amber-rgb), .26) 90%, transparent);
   transform: translate3d(var(--mx, -99px), 0, 0);
 }
 body.ark-ui .vd-h {
-  left: 24px; right: 10px; top: 0;
+  left: 0; right: 0; top: 0;
   height: 1px;
   background: linear-gradient(90deg, transparent, rgba(var(--amber-rgb), .26) 10%, rgba(var(--amber-rgb), .26) 90%, transparent);
   transform: translate3d(0, var(--my, -99px), 0);
@@ -5665,6 +5664,16 @@ body.ark-ui .v-deco { contain: layout paint; }
 <i class="holo-sweep" aria-hidden="true"></i>
 <i id="holoCursor" class="holo-cursor" aria-hidden="true"></i>
 
+<!-- ========== 仪表准星：整个窗口一层，四套配色共用 ========== -->
+<div class="v-curfx" id="vCurFx" aria-hidden="true">
+  <i class="vd-x"></i>
+  <i class="vd-h"></i>
+  <i class="vd-lens"></i>
+  <i class="vd-dot"></i>
+  <span class="vd-ring" id="vRing"><u></u></span>
+  <i class="vd-marq" id="vMarq"><b id="vMarqCnt"></b></i>
+</div>
+
 <!-- ========== 启动自检 ========== -->
 <div id="boot" class="boot boot2" aria-label="PRTS 启动序列">
   <div class="sh sh-top"></div><div class="sh sh-bot"></div>
@@ -5690,7 +5699,7 @@ body.ark-ui .v-deco { contain: layout paint; }
     </div>
     <div class="boot-strip bot">
       <span class="caution"></span>
-      <span id="bootBuild">Boot sequence  Build 4.2.2</span>
+      <span id="bootBuild">Boot sequence  Build 4.2.5</span>
       <span class="skip">点击任意处跳过</span>
     </div>
   </div>
@@ -5774,14 +5783,6 @@ body.ark-ui .v-deco { contain: layout paint; }
       <i class="vd-glow g1"></i>
       <i class="vd-glow g2"></i>
       <span class="vd-eq" aria-hidden="true"><u></u><u></u><u></u><u></u><u></u><u></u><u></u><u></u><u></u><u></u><u></u><u></u></span>
-    </div>
-    <div class="v-curfx" id="vCurFx" aria-hidden="true">
-      <i class="vd-x"></i>
-      <i class="vd-h"></i>
-      <i class="vd-lens"></i>
-      <i class="vd-dot"></i>
-      <span class="vd-ring" id="vRing"><u></u></span>
-      <i class="vd-marq" id="vMarq"><b id="vMarqCnt"></b></i>
     </div>
     <i class="deck-alert" aria-hidden="true"></i>
     <i class="deck-ret" aria-hidden="true"></i>
@@ -6040,7 +6041,7 @@ body.ark-ui .v-deco { contain: layout paint; }
   <span class="vf-grow"></span>
   <span class="vf-tag">PRTS · TERMINAL SERVICE</span>
   <span class="vf-clock" id="vfClock">--:--:--</span>
-  <span class="vf-ver">v4.2.2</span>
+  <span class="vf-ver">v4.2.5</span>
 </footer>
 
 <!-- ========== 权限申请 / 提问 ========== -->
@@ -12308,7 +12309,8 @@ body.ark-ui .v-deco { contain: layout paint; }
     /* ---------- 光标交互：准星 / 坐标轴 / 透镜 / 点击声呐 ---------- */
     const curFx = $('vCurFx'), vRing = $('vRing'), shCur = $('shCur');
     if (curFx && vRing) {
-      const stageEl = curFx.parentElement;
+      // 准星层挂在 body 上、固定铺满窗口（4.2.4），stage 只用来限定框选的起点
+      const stageEl = document.querySelector('.stage') || curFx.parentElement;
       const hasCur = 'has-curfx';
       let cx = 0, cy = 0, rx = 0, ry = 0, seen = false;
       let ringRaf = 0, liveT = 0, lastCur = 0;
@@ -12327,12 +12329,12 @@ body.ark-ui .v-deco { contain: layout paint; }
         if (!ringRaf && !document.hidden) ringRaf = requestAnimationFrame(ringStep);
       }
 
-      stageEl.addEventListener('mousemove', (e) => {
+      // 整窗一层 fixed inset:0，clientX/Y 就是层内坐标，不用再量矩形
+      document.addEventListener('mousemove', (e) => {
         if (fxOff()) return;
         if (mDown) return;
-        const r = curFx.getBoundingClientRect();
-        const x = e.clientX - r.left, y = e.clientY - r.top;
-        if (x < -2 || y < -2 || x > r.width + 2 || y > r.height + 2) return;
+        const x = e.clientX, y = e.clientY;
+        if (x < -2 || y < -2 || x > window.innerWidth + 2 || y > window.innerHeight + 2) return;
         cx = x; cy = y;
         if (!seen) { rx = x; ry = y; seen = true; }
         if (!document.body.classList.contains(hasCur)) document.body.classList.add(hasCur);
@@ -12352,10 +12354,20 @@ body.ark-ui .v-deco { contain: layout paint; }
         }
         kickRing();
       });
-      stageEl.addEventListener('mouseleave', () => {
+      document.addEventListener('mouseleave', () => {
+        // 走到顶栏的窗口拖拽区时页面收不到 mousemove，准星让位给系统箭头；
+        // seen 一并清掉，回来时环就地重画，不会从旧位置滑一段过来
         curFx.classList.remove('on', 'live');
         vRing.classList.remove('hot', 'down');
+        seen = false;
         if (shCur) shCur.textContent = '----·----';
+      });
+      // 窗口失焦（Alt+Tab 切走 / 最小化）时鼠标可能停在窗外松手，准星和
+      // 按下的环会一直停在原处；收起来，回来靠 mousemove 自然恢复
+      window.addEventListener('blur', () => {
+        curFx.classList.remove('on', 'live');
+        vRing.classList.remove('hot', 'down');
+        seen = false;
       });
 
       // 指到能点的东西：准星张开
@@ -12369,13 +12381,12 @@ body.ark-ui .v-deco { contain: layout paint; }
       document.addEventListener('mousedown', () => { if (!fxOff()) vRing.classList.add('down'); });
       document.addEventListener('mouseup', () => vRing.classList.remove('down'));
 
-      // 点击声呐：在中舱里点哪儿，就从哪儿荡开一圈
+      // 点击声呐：在窗口里点哪儿，就从哪儿荡开一圈
       let marqJustDone = false;
-      stageEl.addEventListener('click', (e) => {
+      document.addEventListener('click', (e) => {
         if (fxOff() || !seen || marqJustDone) { marqJustDone = false; return; }
-        const r = curFx.getBoundingClientRect();
-        const x = e.clientX - r.left, y = e.clientY - r.top;
-        if (x < 0 || y < 0 || x > r.width || y > r.height) return;
+        const x = e.clientX, y = e.clientY;
+        if (x < 0 || y < 0 || x > window.innerWidth || y > window.innerHeight) return;
         const rip = document.createElement('i');
         rip.className = 'vd-rip';
         rip.style.left = x + 'px';

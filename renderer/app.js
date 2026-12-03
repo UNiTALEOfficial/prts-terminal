@@ -2307,7 +2307,8 @@
     /* ---------- 光标交互：准星 / 坐标轴 / 透镜 / 点击声呐 ---------- */
     const curFx = $('vCurFx'), vRing = $('vRing'), shCur = $('shCur');
     if (curFx && vRing) {
-      const stageEl = curFx.parentElement;
+      // 准星层挂在 body 上、固定铺满窗口（4.2.4），stage 只用来限定框选的起点
+      const stageEl = document.querySelector('.stage') || curFx.parentElement;
       const hasCur = 'has-curfx';
       let cx = 0, cy = 0, rx = 0, ry = 0, seen = false;
       let ringRaf = 0, liveT = 0, lastCur = 0;
@@ -2326,12 +2327,12 @@
         if (!ringRaf && !document.hidden) ringRaf = requestAnimationFrame(ringStep);
       }
 
-      stageEl.addEventListener('mousemove', (e) => {
+      // 整窗一层 fixed inset:0，clientX/Y 就是层内坐标，不用再量矩形
+      document.addEventListener('mousemove', (e) => {
         if (fxOff()) return;
         if (mDown) return;
-        const r = curFx.getBoundingClientRect();
-        const x = e.clientX - r.left, y = e.clientY - r.top;
-        if (x < -2 || y < -2 || x > r.width + 2 || y > r.height + 2) return;
+        const x = e.clientX, y = e.clientY;
+        if (x < -2 || y < -2 || x > window.innerWidth + 2 || y > window.innerHeight + 2) return;
         cx = x; cy = y;
         if (!seen) { rx = x; ry = y; seen = true; }
         if (!document.body.classList.contains(hasCur)) document.body.classList.add(hasCur);
@@ -2351,10 +2352,20 @@
         }
         kickRing();
       });
-      stageEl.addEventListener('mouseleave', () => {
+      document.addEventListener('mouseleave', () => {
+        // 走到顶栏的窗口拖拽区时页面收不到 mousemove，准星让位给系统箭头；
+        // seen 一并清掉，回来时环就地重画，不会从旧位置滑一段过来
         curFx.classList.remove('on', 'live');
         vRing.classList.remove('hot', 'down');
+        seen = false;
         if (shCur) shCur.textContent = '----·----';
+      });
+      // 窗口失焦（Alt+Tab 切走 / 最小化）时鼠标可能停在窗外松手，准星和
+      // 按下的环会一直停在原处；收起来，回来靠 mousemove 自然恢复
+      window.addEventListener('blur', () => {
+        curFx.classList.remove('on', 'live');
+        vRing.classList.remove('hot', 'down');
+        seen = false;
       });
 
       // 指到能点的东西：准星张开
@@ -2368,13 +2379,12 @@
       document.addEventListener('mousedown', () => { if (!fxOff()) vRing.classList.add('down'); });
       document.addEventListener('mouseup', () => vRing.classList.remove('down'));
 
-      // 点击声呐：在中舱里点哪儿，就从哪儿荡开一圈
+      // 点击声呐：在窗口里点哪儿，就从哪儿荡开一圈
       let marqJustDone = false;
-      stageEl.addEventListener('click', (e) => {
+      document.addEventListener('click', (e) => {
         if (fxOff() || !seen || marqJustDone) { marqJustDone = false; return; }
-        const r = curFx.getBoundingClientRect();
-        const x = e.clientX - r.left, y = e.clientY - r.top;
-        if (x < 0 || y < 0 || x > r.width || y > r.height) return;
+        const x = e.clientX, y = e.clientY;
+        if (x < 0 || y < 0 || x > window.innerWidth || y > window.innerHeight) return;
         const rip = document.createElement('i');
         rip.className = 'vd-rip';
         rip.style.left = x + 'px';
