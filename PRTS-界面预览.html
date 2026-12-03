@@ -5333,8 +5333,14 @@ body.ark-ui:has(.layer:not([hidden])) .v-curfx { opacity: 0 !important; }
 body.ark-ui.has-curfx:not([data-fx="off"]) :is(.shell, .vessel-foot),
 body.ark-ui.has-curfx:not([data-fx="off"]) :is(.shell, .vessel-foot) :not(.mdl-pop):not(.mdl-pop *),
 body.ark-ui.has-curfx:not([data-fx="off"]) :is(.tb-win, .tb-win *) { cursor: none; }
-/* 输入框保留 I 型光标：打字时位置要看准，准星环在这里只是装饰 */
-body.ark-ui.has-curfx:not([data-fx="off"]) :is(.shell, .vessel-foot) :is(input, textarea, [contenteditable]) { cursor: text; }
+/* 输入框保留 I 型光标：打字时位置要看准，准星环在这里只是装饰。
+   上面那条隐藏规则带了好几个 :not()，优先级比这里高，不加 !important 的话
+   输入框也会被 cursor:none 吃掉，整窗只剩准星。 */
+body.ark-ui.has-curfx:not([data-fx="off"]) :is(
+  input:not([type]), input[type="text"], input[type="search"], input[type="password"],
+  input[type="number"], input[type="email"], input[type="url"], input[type="tel"],
+  textarea, [contenteditable=""], [contenteditable="true"]
+) { cursor: text !important; }
 /* 弹层里把原生光标放回来：cursor 是继承属性，.shell 上的 none 会一路传进
    .mdl-pop，光靠「不匹配隐藏规则」救不回来，必须显式改。 */
 body.ark-ui.has-curfx:not([data-fx="off"]) :is(.mdl-pop, .mdl-pop *) { cursor: auto; }
@@ -12339,7 +12345,7 @@ body.ark-ui .v-deco { contain: layout paint; }
         if (!seen) { rx = x; ry = y; seen = true; }
         if (!document.body.classList.contains(hasCur)) document.body.classList.add(hasCur);
         // 输入框里用原生 I 型光标，准星整套让位，免得两套指针打架
-        const typing = !!(e.target instanceof Element && e.target.closest('input, textarea'));
+        const typing = !!(e.target instanceof Element && e.target.closest('input, textarea, [contenteditable=""], [contenteditable="true"]'));
         curFx.classList.toggle('typing', typing);
         px('--mx', cx); px('--my', cy);
         curFx.classList.add('on', 'live');

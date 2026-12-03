@@ -26,7 +26,7 @@ $GitMail = 'UNiTALEOfficial@users.noreply.github.com'
 
 function Say($t, $c = 'Gray') { Write-Host $t -ForegroundColor $c }
 
-$SkipDirs  = @('node_modules', 'backup', 'sounds', '.git')
+$SkipDirs  = @('node_modules', 'backup', 'sounds', '.git', 'dist')
 $SkipNames = @('update.bat.new', '.needs-npm', 'Thumbs.db', 'desktop.ini')
 function Excluded([string]$rel) {
   $parts = $rel -split '/'
