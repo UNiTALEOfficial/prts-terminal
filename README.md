@@ -269,6 +269,15 @@ tools/             update.ps1（更新器）、github-sync.ps1（自动同步）
 
 设置和作战记录保存在 `%APPDATA%\PRTS Terminal\`（`prts-config.json`、`operations\`、`memory\`）。Claude Code 自身的会话转录在 `%USERPROFILE%\.claude\projects\`。GitHub 令牌加密后存在 `%APPDATA%\PRTS Terminal\github-token.dat`。
 
+## ⚖️ 关于 Claude Code
+
+PRTS 本身只是界面与调度层，真正执行任务的是 Anthropic 发布的 **Claude Code**（通过 `@anthropic-ai/claude-agent-sdk` 运行）。
+
+- 安装包里附带的内核 `claude.exe` 与 npm 上发布的版本**逐字节一致**，未做任何修改。
+- 使用前需要自己准备 **Anthropic API Key**（或兼容的中转服务）。PRTS 不提供 Claude.ai 账号登录，不代付、不转售、不经手任何 Claude 用量，费用直接记在用户自己的账号上。
+- PRTS 是个人项目，**与 Anthropic 无关联，也未获其背书**。文中出现的「Claude」「Claude Code」仅用于说明技术依赖。
+- Claude Code 的使用受 Anthropic 的 [Commercial Terms](https://www.anthropic.com/legal/commercial-terms)（Team / Enterprise / API 用户）或 [Consumer Terms](https://www.anthropic.com/legal/consumer-terms)（Free / Pro / Max 用户）约束，详见 [Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance)。
+
 ---
 
 <p align="center">

@@ -68,6 +68,12 @@ $Notes
 - **安装包**（推荐给新用户）：下载下面的 `PRTS-Terminal-Setup-$Ver.exe`，双击安装。装到 `%LOCALAPPDATA%\Programs\PRTS Terminal`，不需要管理员权限。
 - **增量更新包**（已安装用户）：`prts-update-$Ver.zip` 双击 `update.bat` 覆盖，约 700 KB。
 
+### 关于 Claude Code
+
+- 安装包内置的 Claude Code 内核与 npm 发布版逐字节一致，未做任何修改。
+- 需要自备 Anthropic API Key（或兼容中转）。本应用不提供 Claude.ai 账号登录，不代付、不转售、不经手 Claude 用量。
+- 本项目为个人项目，与 Anthropic 无关联，也未获其背书。使用受 Anthropic 的 [Commercial Terms](https://www.anthropic.com/legal/commercial-terms) / [Consumer Terms](https://www.anthropic.com/legal/consumer-terms) 约束。
+
 ### 关于
 
 - 源码：<https://github.com/$Owner/$Repo>
