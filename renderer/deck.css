@@ -1,0 +1,1098 @@
+/* =========================================================
+   PRTS 4.0 · 指挥甲板（deck.css）
+   在 theme.css / fluid.css 之上做一次整体改版。不改配色语言：仍然
+   黑 / 骨白 / 琥珀，信号色仍取 --amber 系列（四套信号色自动跟随）。
+
+   改了什么：
+   1. 三栏不再是贴死的终端，而是浮在深空上的三块仪表板 —— 9px 缝隙、
+      各自的 1px 板边、顶缘一排刻度、四角外扩的地平线光。
+   2. 顶栏 44px，品牌改成斜切板 + 竖栅，右侧状态收成一枚读数片，
+      底边压一条刻度尺。
+   3. 左舷：作战记录变成清单卡（左侧信号条 + 细边 + 悬停整行抬起），
+      新建作战改成长条键（琥珀轨在左、加号在右）。
+   4. 中舱：抬头 58px、底部刻度尺、聊天流加宽留白；指令区做成控制台
+      （CMD 头 + 指令行左侧琥珀轨）。
+   5. 右舷：统计表和舰桥从 2×2 网格改成「点线引导的行表」，读数全部
+      等宽对齐；卡片编号变成实心码牌，卡片左侧补一条仪表轨。
+
+   伪元素占用：sidebar/hud 的 ::before 未被占用；op-item::after、
+   op-card::after、btn-exec::after、tb-brand::after、stage::before/after、
+   stage-head::after、hud-card::before/after 都已有用途，这里一律不碰。
+   ========================================================= */
+
+body.ark-ui {
+  --deck-gap: 9px;
+  --deck-pad: 9px;
+}
+
+/* ============ 0. 地面：深空 ============ */
+/* 只有制式面板才换地面；流体玻璃那套自己有两层漂移光雾，别叠出第三种底 */
+body.ark-ui[data-glass="solid"] {
+  background:
+    radial-gradient(130% 72% at 50% 118%, rgba(var(--amber-rgb), .085), transparent 62%),
+    radial-gradient(95% 64% at 50% -16%, rgba(96, 146, 190, .075), transparent 66%),
+    var(--ink-0);
+}
+body.ark-ui[data-glass="solid"][data-theme="light"] {
+  background:
+    radial-gradient(120% 74% at 50% 120%, rgba(var(--amber-rgb), .10), transparent 62%),
+    radial-gradient(90% 60% at 50% -18%, rgba(70, 110, 140, .06), transparent 66%),
+    var(--ink-0);
+}
+/* 48px 粗网格换成 96px 细格 + 一层极淡的星点；星点是静态纹理，不参与重绘 */
+body.ark-ui[data-glass="solid"]::before {
+  opacity: 1;
+  background:
+    radial-gradient(1.2px 1.2px at 8% 12%, rgba(241, 239, 233, .50), transparent 60%),
+    radial-gradient(1px 1px at 23% 34%, rgba(241, 239, 233, .32), transparent 60%),
+    radial-gradient(1.4px 1.4px at 41% 9%, rgba(241, 239, 233, .42), transparent 60%),
+    radial-gradient(1px 1px at 58% 27%, rgba(241, 239, 233, .26), transparent 60%),
+    radial-gradient(1.2px 1.2px at 71% 15%, rgba(255, 185, 92, .40), transparent 60%),
+    radial-gradient(1px 1px at 84% 38%, rgba(241, 239, 233, .30), transparent 60%),
+    radial-gradient(1.3px 1.3px at 93% 8%, rgba(241, 239, 233, .38), transparent 60%),
+    radial-gradient(1px 1px at 16% 66%, rgba(241, 239, 233, .20), transparent 60%),
+    radial-gradient(1.1px 1.1px at 63% 72%, rgba(241, 239, 233, .22), transparent 60%),
+    linear-gradient(rgba(236, 233, 225, .035) 1px, transparent 1px) 0 0 / 96px 96px,
+    linear-gradient(90deg, rgba(236, 233, 225, .030) 1px, transparent 1px) 0 0 / 96px 96px;
+}
+body.ark-ui[data-glass="solid"][data-theme="light"]::before {
+  background:
+    linear-gradient(rgba(18, 18, 14, .045) 1px, transparent 1px) 0 0 / 96px 96px,
+    linear-gradient(90deg, rgba(18, 18, 14, .040) 1px, transparent 1px) 0 0 / 96px 96px;
+}
+
+/* ============ 1. 顶栏 ============ */
+body.ark-ui .titlebar { height: 44px; border-bottom: 0; }
+body.ark-ui[data-glass="solid"] .titlebar {
+  background: linear-gradient(180deg, #0d0d10 0%, #08080a 100%);
+}
+body.ark-ui[data-theme="light"][data-glass="solid"] .titlebar {
+  background: linear-gradient(180deg, #14140f 0%, #0b0b0c 100%);
+}
+/* 底边刻度尺：右侧渐隐，不抢品牌板的注意力 */
+body.ark-ui .titlebar::after {
+  content: "";
+  position: absolute; left: 0; right: 0; bottom: 0; height: 3px;
+  pointer-events: none; z-index: 2;
+  background: repeating-linear-gradient(90deg, rgba(241, 239, 233, .30) 0 1px, transparent 1px 9px);
+  -webkit-mask-image: linear-gradient(90deg, #000 0 62%, transparent 96%);
+  mask-image: linear-gradient(90deg, #000 0 62%, transparent 96%);
+  opacity: .5;
+}
+body.ark-ui .tb-brand {
+  background-image: repeating-linear-gradient(90deg, rgba(20, 20, 15, .09) 0 1px, transparent 1px 8px);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 20px) 100%, 0 100%);
+  padding-right: 38px;
+}
+body.ark-ui .tb-name { font-size: 18px; letter-spacing: .22em; }
+body.ark-ui .tb-status {
+  height: 24px; padding: 0 12px; gap: 8px;
+  border: 1px solid rgba(236, 233, 225, .16);
+  background: rgba(255, 255, 255, .022);
+  font-size: 11.5px; letter-spacing: .03em;
+}
+body.ark-ui .tb-status::before {
+  content: "UPLINK";
+  font: 700 8px/1 var(--f-display);
+  letter-spacing: .24em;
+  color: var(--bone-3);
+  margin-right: 2px;
+}
+body.ark-ui .tb-status .tb-sep { height: 10px; }
+body.ark-ui .tb-clock {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .14em;
+  color: var(--bone-2);
+}
+body.ark-ui .tb-win button { width: 44px; border-left: 1px solid rgba(236, 233, 225, .07); }
+body.ark-ui .tb-win button.close { border-left-color: rgba(236, 233, 225, .12); }
+
+/* ============ 2. 甲板：三块浮板 ============ */
+body.ark-ui .shell {
+  height: calc(100% - 44px);
+  gap: var(--deck-gap);
+  padding: var(--deck-pad);
+  grid-template-columns: 264px minmax(0, 1fr) 300px;
+}
+body.ark-ui .layer, body.ark-ui .drop-layer { inset: 44px 0 0; }
+
+/* 板边只给制式面板；玻璃层已经有自己的 rim，再叠一圈会发脏 */
+body.ark-ui[data-glass="solid"] .shell > .sidebar,
+body.ark-ui[data-glass="solid"] .shell > .stage,
+body.ark-ui[data-glass="solid"] .shell > .hud {
+  border: 1px solid var(--line-soft);
+}
+body.ark-ui .shell > .sidebar,
+body.ark-ui .shell > .hud { position: relative; }
+
+/* 左舷 / 右舷顶缘一排琥珀刻度：仪表盘的安装轨 */
+body.ark-ui .shell > .sidebar::before,
+body.ark-ui .shell > .hud::before {
+  content: "";
+  position: absolute; left: 0; right: 0; top: 0; height: 2px;
+  z-index: 2; pointer-events: none;
+  background: repeating-linear-gradient(90deg, rgba(var(--amber-rgb), .55) 0 1px, transparent 1px 7px);
+  opacity: .38;
+}
+
+/* ============ 3. 左舷：作战清单 ============ */
+body.ark-ui .sidebar { padding: 16px 12px 12px; }
+body.ark-ui .sidebar .btn-new {
+  clip-path: none;
+  padding: 12px;
+  gap: 12px;
+  border-radius: 0;
+}
+body.ark-ui[data-theme="dark"] .sidebar .btn-new {
+  background: var(--ink-2);
+  color: var(--bone);
+  border: 1px solid var(--line-soft);
+  border-left: 3px solid var(--amber);
+}
+body.ark-ui[data-theme="dark"] .sidebar .btn-new:hover {
+  background: var(--ink-3);
+  border-color: var(--line);
+  border-left-color: var(--amber);
+}
+body.ark-ui[data-theme="dark"] .sidebar .btn-new small { color: var(--bone-3) !important; }
+/* 加号挪到右端，像面板上的一个物理键 */
+body.ark-ui .sidebar .btn-new .plus {
+  order: 3;
+  margin-left: auto;
+  width: 22px; height: 22px;
+  flex: none;
+}
+body.ark-ui[data-theme="dark"] .sidebar .btn-new .plus {
+  background: transparent;
+  color: var(--amber);
+  border: 1px solid rgba(var(--amber-rgb), .55);
+}
+body.ark-ui[data-theme="dark"] .sidebar .btn-new:hover .plus { background: rgba(var(--amber-rgb), .14); }
+body.ark-ui .sidebar .btn-new b { letter-spacing: .06em; }
+
+body.ark-ui .sidebar .sec-h {
+  margin: 4px 0 10px;
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--line-soft);
+}
+body.ark-ui .sidebar .sec-h b { font-size: 12px; letter-spacing: .14em; }
+
+body.ark-ui .sidebar .op-search { margin: 0 0 9px; height: 32px; }
+body.ark-ui .sidebar .op-list { margin: 0; padding: 0 1px 0 0; }
+
+body.ark-ui .sidebar .op-item {
+  margin-bottom: 4px;
+  padding: 9px 10px 9px 11px;
+  border: 1px solid transparent;
+  border-left: 2px solid var(--line-soft);
+  background: linear-gradient(90deg, rgba(255, 255, 255, .022), transparent 64%);
+}
+body.ark-ui .sidebar .op-item:hover {
+  background: var(--ink-2);
+  border-color: var(--line-soft);
+  border-left-color: var(--bone-3);
+}
+/* 选中项：保留「整块反白」这条核心语言，但改成左侧 4px 琥珀轨 +
+   右下切角的标签牌，和原来四四方方的一块区分开 */
+body.ark-ui .sidebar .op-item.active {
+  background: var(--head-bg);
+  color: var(--head-fg);
+  border-color: var(--head-bg);
+  border-left: 4px solid var(--amber);
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 9px), calc(100% - 9px) 100%, 0 100%);
+}
+body.ark-ui .sidebar .op-item.active .t,
+body.ark-ui .sidebar .op-item.active .when { color: var(--head-fg); }
+body.ark-ui .sidebar .op-item.active .code { color: var(--amber-plate) !important; }
+body.ark-ui .sidebar .op-item .code { font-size: 10px; letter-spacing: .16em; opacity: .9; }
+body.ark-ui .sidebar .op-item .when { font-size: 10px; letter-spacing: .04em; }
+body.ark-ui .sidebar .op-item .t { margin-top: 1px; }
+body.ark-ui .sidebar .side-foot {
+  border-top: 1px dashed var(--line-soft);
+  padding-top: 12px;
+  margin-top: 10px;
+}
+
+/* ============ 4. 中舱 ============ */
+/* 四角括号升级成「仪表边缘」：四条边各压一列刻度，角上换成琥珀色 L 形 */
+body.ark-ui .stage-brk {
+  inset: 0;
+  --c: var(--line-soft);
+  --n: 22px; --w: 1px;
+  background:
+    /* 四条边的刻度 */
+    repeating-linear-gradient(90deg, var(--c) 0 1px, transparent 1px 16px) 0 0 / 100% 6px no-repeat,
+    repeating-linear-gradient(90deg, var(--c) 0 1px, transparent 1px 16px) 0 100% / 100% 6px no-repeat,
+    repeating-linear-gradient(180deg, var(--c) 0 1px, transparent 1px 16px) 0 0 / 6px 100% no-repeat,
+    repeating-linear-gradient(180deg, var(--c) 0 1px, transparent 1px 16px) 100% 0 / 6px 100% no-repeat,
+    /* 四角 */
+    linear-gradient(var(--amber), var(--amber)) 0 0 / var(--n) var(--w) no-repeat,
+    linear-gradient(var(--amber), var(--amber)) 0 0 / var(--w) var(--n) no-repeat,
+    linear-gradient(var(--amber), var(--amber)) 100% 0 / var(--n) var(--w) no-repeat,
+    linear-gradient(var(--amber), var(--amber)) 100% 0 / var(--w) var(--n) no-repeat,
+    linear-gradient(var(--amber), var(--amber)) 0 100% / var(--n) var(--w) no-repeat,
+    linear-gradient(var(--amber), var(--amber)) 0 100% / var(--w) var(--n) no-repeat,
+    linear-gradient(var(--amber), var(--amber)) 100% 100% / var(--n) var(--w) no-repeat,
+    linear-gradient(var(--amber), var(--amber)) 100% 100% / var(--w) var(--n) no-repeat;
+  opacity: .55;
+}
+body.ark-ui .stage-rail {
+  left: 8px; top: 108px;
+  font-size: 7px; letter-spacing: .5em;
+  opacity: .3;
+}
+
+body.ark-ui .stage-head {
+  height: 58px;
+  flex: none;
+  padding: 0 30px;
+  gap: 16px;
+}
+/* 抬头底部的刻度尺（玻璃层的 ::before 被扫光占用，只给制式面板） */
+body.ark-ui[data-glass="solid"] .stage-head::before {
+  content: "";
+  position: absolute; left: 0; right: 0; bottom: 0; height: 3px;
+  pointer-events: none;
+  background: repeating-linear-gradient(90deg, rgba(241, 239, 233, .26) 0 1px, transparent 1px 9px);
+  opacity: .45;
+}
+body.ark-ui .stage-head::after {
+  height: 3px;
+  width: 180px;
+  background: linear-gradient(90deg, var(--amber) 0 34%, rgba(var(--amber-rgb), 0) 100%);
+}
+body.ark-ui[data-theme="light"] .stage-head::after { width: 200px; }
+body.ark-ui .op-code {
+  font-size: 14px;
+  padding: 4px 16px 4px 11px;
+  letter-spacing: .16em;
+  clip-path: polygon(0 0, 100% 0, calc(100% - 10px) 100%, 0 100%);
+}
+body.ark-ui .op-title { font-size: 17px; letter-spacing: .02em; }
+body.ark-ui .op-state {
+  padding: 3px 9px;
+  border: 1px solid rgba(236, 233, 225, .16);
+  background: rgba(255, 255, 255, .02);
+  font-size: 11px;
+  letter-spacing: .08em;
+}
+body.ark-ui .op-state.busy { border-color: rgba(var(--amber-rgb), .45); }
+
+body.ark-ui .feed { padding: 26px 34px 14px 46px; position: relative; }
+/* 记录轨：左侧一条点线 + 每 220px 一道刻度。挂在 .feed 自己身上，
+   不挂在 .msg 上 —— .msg 带 content-visibility:auto（隐含 paint 裁切），
+   负数定位的伪元素会被裁掉，画不出来。 */
+body.ark-ui .feed::before {
+  content: "";
+  position: absolute; left: 30px; top: 26px; bottom: 14px;
+  width: 1px;
+  pointer-events: none;
+  background: repeating-linear-gradient(180deg, var(--line-soft) 0 4px, transparent 4px 10px);
+}
+body.ark-ui .feed::after {
+  content: "";
+  position: absolute; left: 22px; top: 26px; bottom: 14px;
+  width: 9px;
+  pointer-events: none;
+  background: repeating-linear-gradient(180deg, var(--bone-3) 0 1px, transparent 1px 220px);
+  opacity: .28;
+}
+@media (max-width: 1280px) {
+  body.ark-ui .feed { padding-left: 26px; }
+  body.ark-ui .feed::before, body.ark-ui .feed::after { display: none; }
+}
+body.ark-ui .msg { max-width: 840px; position: relative; }
+body.ark-ui .msg-h {
+  padding-bottom: 5px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--line-soft);
+}
+body.ark-ui .msg-h .who { letter-spacing: .1em; }
+body.ark-ui .msg-h .ts { letter-spacing: .06em; font-variant-numeric: tabular-nums; }
+body.ark-ui .msg.ai .body { border-left-color: var(--line); }
+
+/* 空状态：fluid.css 的「内容抬到网格之上」把 .empty 从 absolute 改成了
+   relative（为了和 .feed/.composer 一组给 z-index），结果 inset 只剩位移，
+   空状态不再铺满中栏、内容一长就压到指令台上。这里按原设计恢复成绝对定位，
+   特异性与那条规则持平、加载更晚，所以能盖住。
+   内容是垂直居中的，hint 换两行 + chips 两行也不会顶到指令台。 */
+body.ark-ui[data-glass] .shell > .stage > .empty {
+  position: absolute;
+  inset: 66px 0 190px;
+  z-index: 1;
+}
+body.ark-ui .empty-word { font-size: 210px; opacity: .21; }
+
+/* ============ 5. 指令台 ============ */
+body.ark-ui .composer {
+  margin: 0 30px 20px;
+  border-top-width: 2px;
+}
+body.ark-ui .composer .cmp-head {
+  position: relative;
+  padding: 8px 14px 7px 38px;
+  border-bottom: 1px solid rgba(236, 233, 225, .12);
+}
+body.ark-ui .composer .cmp-head::before {
+  content: "CMD";
+  position: absolute; left: 13px; top: 50%;
+  transform: translateY(-50%);
+  font: 700 8.5px/1 var(--f-display);
+  letter-spacing: .2em;
+  color: var(--amber);
+  opacity: .9;
+}
+body.ark-ui .composer .cmp-label b { font-size: 11.5px; letter-spacing: .1em; }
+body.ark-ui .composer textarea {
+  width: calc(100% - 28px);
+  margin: 0 14px;
+  padding: 8px 8px 8px 13px;
+  border-left: 2px solid rgba(var(--amber-rgb), .5);
+}
+body.ark-ui .composer:focus-within textarea { border-left-color: var(--amber); }
+body.ark-ui .composer .attach { padding: 8px 14px 0; }
+body.ark-ui .composer .cmp-bar { border-top: 1px solid var(--line-soft); margin-top: 6px; }
+
+/* ============ 6. 右舷：仪表 ============ */
+body.ark-ui .hud { padding: 16px 14px 12px; gap: 14px; }
+body.ark-ui .hud-card {
+  position: relative;
+  padding-left: 11px;
+  border-left: 1px solid var(--line-soft);
+}
+body.ark-ui .hud-card .sec-h {
+  margin-bottom: 9px;
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--line-soft);
+}
+body.ark-ui .hud-card .sec-h b { letter-spacing: .1em; }
+/* 编号从灰色注脚变成一块实心码牌 */
+body.ark-ui .hud-card .sec-h b::before {
+  display: inline-block;
+  padding: 2px 4px 1px;
+  margin-right: 8px;
+  background: var(--ink-3);
+  color: var(--amber-ink);
+  opacity: 1;
+  letter-spacing: .06em;
+}
+
+/* 当前干员：头像轨道加高，名字放大 */
+body.ark-ui .hud .op-card { padding: 12px 10px; border-left: 2px solid var(--amber); }
+body.ark-ui .hud .op-avatar { width: 50px; height: 50px; }
+body.ark-ui .hud .op-name { font-size: 17px; }
+body.ark-ui .hud .op-wave { height: 34px; }
+
+/* 理智：读号放大、条变高 */
+body.ark-ui .hud .sanity-num { font-size: 38px; font-variant-numeric: tabular-nums; }
+body.ark-ui .hud .sanity-bar { height: 10px; margin: 9px 0 7px; }
+body.ark-ui .hud .sanity-note { line-height: 1.55; }
+
+/* 统计：2×2 网格 → 点线引导的行表 */
+body.ark-ui .hud .stats {
+  display: block;
+  border: 0;
+  border-top: 1px solid var(--line-soft);
+  background: none;
+}
+body.ark-ui .hud .stats > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 0;
+  border: 0;
+  border-bottom: 1px dotted var(--line-soft);
+  background: none;
+}
+body.ark-ui .hud .stats dt { font-size: 11px; letter-spacing: .06em; }
+body.ark-ui .hud .stats dd {
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .02em;
+}
+
+/* 舰桥：同样改成行表，浓度条压成每行的下划线 */
+body.ark-ui .hud .bridge {
+  display: block;
+  border: 0;
+  border-top: 1px solid var(--line-soft);
+  background: none;
+}
+body.ark-ui .hud .bridge > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 0;
+  border: 0;
+  border-bottom: 1px dotted var(--line-soft);
+  background: none;
+}
+body.ark-ui .hud .bridge > div:nth-child(odd) { border-right: 0; }
+body.ark-ui .hud .bridge > div:nth-child(even) { padding-left: 0; }
+body.ark-ui .hud .bridge span {
+  margin: 0;
+  font-size: 9px;
+  letter-spacing: .22em;
+}
+body.ark-ui .hud .bridge b { font-size: 13px; font-variant-numeric: tabular-nums; }
+body.ark-ui .hud .bridge .br-bar {
+  position: absolute;
+  left: 0; right: 0; bottom: 1px;
+  height: 2px;
+  margin: 0;
+}
+body.ark-ui .hud .bridge > div { position: relative; }
+body.ark-ui .hud .bridge .br-radar {
+  justify-content: center;
+  gap: 12px;
+  padding: 12px 0 4px;
+  border-bottom: 0;
+}
+body.ark-ui .hud .bridge .br-radar svg { width: 56px; height: 56px; }
+
+/* 任务目标：菱形换成左侧竖条 */
+body.ark-ui .hud .todos li {
+  grid-template-columns: 3px 1fr;
+  gap: 10px;
+  padding: 5px 0;
+  align-items: start;
+}
+body.ark-ui .hud .todos li::before {
+  width: 3px;
+  height: 100%;
+  margin-top: 0;
+  border: 0;
+  transform: none;
+  background: var(--line);
+}
+body.ark-ui .hud .todos li.in_progress::before { background: var(--amber); }
+body.ark-ui .hud .todos li.completed::before { background: var(--cyan); }
+body.ark-ui .hud .todos li.todo-empty::before { display: none; }
+
+/* ---- 6.1 干员档案：星级 / 职业 / 精英化 / 信赖 ---- */
+/* 干员卡是白纸底（--plate），档案条放在卡片下面，走右栏自己的配色 */
+body.ark-ui .hud .op-foot {
+  display: flex; align-items: center; gap: 8px;
+  margin-top: 9px; padding: 8px 2px 0;
+  border-top: 1px dashed var(--line-soft);
+  font: 500 10px/1 var(--f-mono);
+  color: var(--bone-3);
+}
+body.ark-ui .hud .op-stars {
+  color: var(--amber); font-size: 9px; letter-spacing: 1px;
+  display: inline-flex; gap: 1px;
+}
+body.ark-ui .hud .op-cls {
+  padding: 2px 6px 1px;
+  border: 1px solid var(--line);
+  color: var(--bone-2); letter-spacing: .12em; font-size: 9.5px;
+}
+body.ark-ui .hud .op-elite {
+  padding: 2px 5px 1px;
+  background: var(--ink-3); color: var(--amber-ink);
+  letter-spacing: .08em; font-size: 9px;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 4px), calc(100% - 4px) 100%, 0 100%);
+}
+body.ark-ui .hud .op-trust {
+  margin-left: auto;
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 9px; letter-spacing: .06em;
+}
+body.ark-ui .hud .op-trust i {
+  display: block; width: 52px; height: 4px;
+  background: var(--ink-3); position: relative; overflow: hidden;
+}
+body.ark-ui .hud .op-trust u {
+  position: absolute; left: 0; top: 0; bottom: 0; width: 100%;
+  transform: scaleX(.1); transform-origin: 0 50%;
+  background: var(--amber);
+  transition: transform .6s cubic-bezier(.2,.8,.2,1);
+}
+body.ark-ui .hud .op-trust b {
+  color: var(--amber); font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 6.2 理智卡底部：作战时长 / 每轮消耗 / 还能撑几轮 ---- */
+body.ark-ui .hud .sanity-meta {
+  display: flex; gap: 9px;
+  margin-top: 9px; padding-top: 8px;
+  border-top: 1px dashed var(--line-soft);
+  font: 500 9px/1 var(--f-mono);
+  color: var(--bone-3); letter-spacing: .02em;
+  white-space: nowrap;
+}
+body.ark-ui .hud .sanity-meta b {
+  color: var(--bone-2); font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 6.3 作战许可：一枚斜贴的规章印章 ---- */
+body.ark-ui .hud .sanction {
+  display: flex; align-items: center; gap: 11px;
+  padding: 9px 10px;
+  border: 1px solid var(--line-soft);
+  background: linear-gradient(90deg, rgba(255, 255, 255, .03), transparent 72%);
+}
+body.ark-ui .hud .san-stamp {
+  flex: none; width: 38px; height: 38px;
+  display: grid; place-items: center;
+  border: 1px solid rgba(var(--amber-rgb), .55);
+  background: rgba(var(--amber-rgb), .05);
+  color: var(--amber);
+  font: 700 15px/1 var(--f-display);
+  transform: rotate(-4deg);
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%);
+}
+body.ark-ui .hud .san-meta { min-width: 0; }
+body.ark-ui .hud .san-lv {
+  font-size: 12.5px; letter-spacing: .08em;
+  color: var(--bone); white-space: nowrap;
+}
+body.ark-ui .hud .san-sub {
+  margin-top: 4px; font-size: 10px;
+  color: var(--bone-3); line-height: 1.35;
+}
+body.ark-ui .hud .sanction.danger .san-stamp {
+  border-color: rgba(191, 51, 40, .65);
+  background: rgba(191, 51, 40, .08);
+  color: var(--red);
+}
+body.ark-ui .hud .sanction.danger .san-lv { color: var(--red); }
+
+/* ---- 6.4 舰桥：信使预报的警戒色 ---- */
+body.ark-ui .hud .bridge b.warn { color: var(--amber); }
+
+/* ---- 6.5 仪表条：缓存命中率 / 任务完成度共用一根细条 ---- */
+body.ark-ui .hud .meter {
+  position: relative; height: 3px;
+  background: var(--ink-3); overflow: hidden;
+}
+body.ark-ui .hud .meter i {
+  position: absolute; inset: 0 auto 0 0; width: 100%;
+  transform: scaleX(0); transform-origin: 0 50%;
+  background: var(--amber);
+  transition: transform .5s cubic-bezier(.2, .8, .2, 1);
+}
+body.ark-ui .hud .meter i.low { background: var(--red); }
+body.ark-ui .hud .hit-meter { margin-top: 9px; }
+
+/* 任务目标底部：完成几项 + 一条青色进度条 */
+body.ark-ui .hud .todo-meta {
+  display: flex; align-items: center; gap: 9px;
+  margin-top: 9px; padding-top: 8px;
+  border-top: 1px dashed var(--line-soft);
+  font: 500 9px/1 var(--f-mono);
+  color: var(--bone-3); letter-spacing: .05em;
+}
+body.ark-ui .hud .todo-meta span { flex: none; font-variant-numeric: tabular-nums; }
+body.ark-ui .hud .todo-meta .meter { flex: 1; }
+body.ark-ui .hud .todo-meta .meter i { background: var(--cyan); }
+
+/* ---- 6.6 作战许可抽屉：四档许可的切换牌 ---- */
+body.ark-ui .hd-modes {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 5px;
+  margin: 8px 0 4px;
+}
+body.ark-ui .hd-mode {
+  display: flex; align-items: baseline; gap: 6px;
+  padding: 6px 7px; cursor: pointer;
+  border: 1px solid var(--line-soft); background: transparent;
+  color: var(--bone-3); text-align: left;
+}
+body.ark-ui .hd-mode b {
+  font: 700 11px/1 var(--f-display), var(--f-cn);
+  color: var(--bone-2); letter-spacing: .04em;
+}
+body.ark-ui .hd-mode span {
+  font: 500 10px/1.2 var(--f-cn); letter-spacing: .04em;
+}
+body.ark-ui .hd-mode:hover { border-color: var(--line); color: var(--bone-2); }
+body.ark-ui .hd-mode.on {
+  border-color: rgba(var(--amber-rgb), .55);
+  background: rgba(var(--amber-rgb), .08);
+}
+body.ark-ui .hd-mode.on b, body.ark-ui .hd-mode.on span { color: var(--amber); }
+body.ark-ui .hd-mode.danger.on {
+  border-color: rgba(191, 51, 40, .6);
+  background: rgba(191, 51, 40, .10);
+}
+body.ark-ui .hd-mode.danger.on b, body.ark-ui .hd-mode.danger.on span { color: var(--red); }
+body.ark-ui .hd-mode[disabled] { opacity: .38; cursor: not-allowed; }
+
+/* 右栏标题带：英文副标的右边距收窄，300px 一档也不会顶出卡片 */
+body.ark-ui .hud-card .sec-h small { padding-right: 9px; }
+body.ark-ui .hud-card .sec-h::after { margin-left: 10px; }
+
+/* 右栏收到 1400 以下（此时只有 284px 宽）时，标题带的英文副标会顶出边界 —— 只留中文 */
+@media (max-width: 1400px) {
+  body.ark-ui .hud-card .sec-h small { display: none; }
+}
+
+/* ============ 7. 浮层：对话框跟着换一块板 ============ */
+body.ark-ui .layer .dialog {
+  border-top: 2px solid var(--amber);
+}
+
+/* ============ 8. 渲染收敛（4.0 的性能部分） ============ */
+/* 卡片各自成一块独立的布局单元：右栏任何一张卡片刷新读数时，
+   样式与布局只重算它自己，不会顺着兄弟卡片整列重排。
+   这里**不能给 .hud-card 加 contain: style** —— style containment 会隔离
+   CSS 计数器，theme.css 里 .hud{counter-reset:hcard} + .sec-h b::before
+   {counter-increment} 的编号会每张卡都从 01 开始（4.0 踩过）。
+   也不给 .msg 加 contain：它已经有 content-visibility:auto，
+   再加 layout containment 会把外边距折叠改掉，消息间距会跟着变。 */
+.tool, .op-item, .feed-more { contain: layout style; }
+.hud-card { contain: layout; }
+/* 长对话的窗口化由 content-visibility 处理（3.2.0），这里把工具块也算进去：
+   滚出视口的作战记录连布局都跳过。 */
+.tool { content-visibility: auto; contain-intrinsic-size: auto 64px; }
+
+/* ============ 10. 仪表层：读数、刻度轨、准星 ============ */
+/* 这一层全部是新加的真实元素（.deck-* / .tb-tele / .card-no），
+   不碰任何已有伪元素 —— theme.css / fluid.css 里几乎每个 ::before / ::after
+   都有用途，靠伪元素加东西一定会覆盖掉别的动效。 */
+
+/* 顶栏：一条 9 秒走一趟的扫描带，被裁在栏内 */
+body.ark-ui .titlebar { overflow: hidden; }
+body.ark-ui .deck-scan {
+  position: absolute; top: 0; bottom: 0; left: 0; width: 220px;
+  z-index: 0; pointer-events: none;
+  background: linear-gradient(90deg,
+    transparent,
+    rgba(var(--amber-rgb), .07) 42%,
+    rgba(var(--amber-rgb), .20) 50%,
+    rgba(var(--amber-rgb), .07) 58%,
+    transparent);
+  transform: translateX(-260px);
+  animation: deckSweep 9s cubic-bezier(.45, 0, .4, 1) infinite !important;
+}
+@keyframes deckSweep {
+  0%   { transform: translateX(-260px); opacity: 0; }
+  8%   { opacity: 1; }
+  62%  { transform: translateX(calc(100vw + 40px)); opacity: 1; }
+  63%, 100% { transform: translateX(calc(100vw + 40px)); opacity: 0; }
+}
+
+/* 顶栏右侧的遥测读数片：小标签 + 琥珀数字，像仪器面板上的一格显示 */
+body.ark-ui .tb-tele {
+  margin-left: auto; margin-right: 16px;
+  display: inline-flex; align-items: center; gap: 3px;
+  padding: 3px 9px 2px;
+  border: 1px solid rgba(236, 233, 225, .10);
+  background: rgba(255, 255, 255, .014);
+  font: 500 9.5px/1 var(--f-mono); letter-spacing: .12em;
+  color: rgba(241, 239, 233, .42); white-space: nowrap;
+}
+body.ark-ui .tb-tele b { font-weight: 500; color: rgba(241, 239, 233, .34); font-size: 8.5px; }
+body.ark-ui .tb-tele u {
+  text-decoration: none;
+  color: var(--amber);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .08em;
+}
+body.ark-ui .tb-tele s { text-decoration: none; opacity: .3; margin: 0 2px; }
+/* 两侧都写了 margin-left:auto 会把剩余空间平分，tb-bar 会飘到中间 */
+body.ark-ui .titlebar .tb-bar { margin-left: 0; }
+
+/* 两舷的纵向刻度轨：贴在板边内侧，上面一颗光点 11 / 13 秒走一趟 */
+body.ark-ui .deck-rail {
+  position: absolute; top: 9px; bottom: 9px; width: 6px;
+  z-index: 1; pointer-events: none; opacity: .55;
+  background: repeating-linear-gradient(180deg, var(--line) 0 1px, transparent 1px 8px);
+  -webkit-mask-image: linear-gradient(180deg, transparent, #000 8%, #000 92%, transparent);
+  mask-image: linear-gradient(180deg, transparent, #000 8%, #000 92%, transparent);
+}
+body.ark-ui .deck-rail.side { left: 3px; }
+body.ark-ui .deck-rail.hud-r { right: 3px; }
+body.ark-ui .deck-rail::after {
+  content: "";
+  position: absolute; left: -1px; right: -1px; top: 0; height: 30px;
+  background: linear-gradient(180deg, transparent, var(--amber), transparent);
+  opacity: .55;
+  will-change: transform;
+  /* 以前动的是 top：每帧都会让整条轨道重新布局。轨道基本满高，
+     用 100vh 走完行程的结果肉眼一致，但整套交给合成器。 */
+  animation: deckRail 13s linear infinite !important;
+}
+body.ark-ui .deck-rail.hud-r::after { animation-duration: 11s !important; }
+@keyframes deckRail {
+  from { transform: translate3d(0, -30px, 0); }
+  to   { transform: translate3d(0, 100vh, 0); }
+}
+
+/* 中舱：中央准星。极淡，只在空白处透出来，压在作战记录下面 */
+body.ark-ui .deck-ret {
+  position: absolute; left: 50%; top: 50%;
+  width: 210px; height: 210px;
+  transform: translate(-50%, -50%);
+  z-index: 0; pointer-events: none; opacity: .15;
+  background:
+    linear-gradient(var(--bone-3), var(--bone-3)) 50% 0 / 1px 24px no-repeat,
+    linear-gradient(var(--bone-3), var(--bone-3)) 50% 100% / 1px 24px no-repeat,
+    linear-gradient(90deg, var(--bone-3), var(--bone-3)) 0 50% / 24px 1px no-repeat,
+    linear-gradient(90deg, var(--bone-3), var(--bone-3)) 100% 50% / 24px 1px no-repeat;
+}
+body.ark-ui .deck-ret::before {
+  content: "";
+  position: absolute; inset: 30px;
+  border: 1px dashed var(--line);
+  border-radius: 50%;
+  animation: deckRet 48s linear infinite !important;
+}
+body.ark-ui .deck-ret::after {
+  content: "";
+  position: absolute; left: 50%; top: 50%;
+  width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px;
+  border: 1px solid var(--amber);
+  transform: rotate(45deg);
+  opacity: .85;
+}
+@keyframes deckRet { to { transform: rotate(360deg); } }
+
+/* 中舱两角的扇区读数 */
+body.ark-ui .deck-tag {
+  position: absolute; top: 67px;
+  z-index: 1; pointer-events: none;
+  font: 500 8px/1 var(--f-mono);
+  font-style: normal; letter-spacing: .2em;
+  color: var(--bone-3); opacity: .5;
+}
+body.ark-ui[data-theme="light"] .deck-tag { color: rgba(46, 43, 34, .42); }
+body.ark-ui .deck-tag.tl { left: 15px; }
+body.ark-ui .deck-tag.tr { right: 15px; text-align: right; }
+
+/* 右舷卡片：右下角一个折角，像仪表板上的安装螺丝位 */
+body.ark-ui .card-no {
+  position: absolute; right: 0; bottom: -2px;
+  width: 13px; height: 7px;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  opacity: .55; pointer-events: none;
+}
+/* ---- 中舱：点阵底面 + 全息网格 + 横向扫描（制式面板）---- */
+/* 玻璃层自己有一套漂移光雾与网格；这里只给制式面板补「仪表底纹」 */
+body.ark-ui[data-glass="solid"] .shell > .stage {
+  background-image: radial-gradient(rgba(236, 233, 225, .055) 1px, transparent 1.3px);
+  background-size: 24px 24px;
+}
+body.ark-ui[data-glass="solid"][data-theme="light"] .shell > .stage {
+  background-image: radial-gradient(rgba(46, 43, 34, .07) 1px, transparent 1.3px);
+}
+body.ark-ui[data-glass="solid"] .shell > .stage > .stage-holo {
+  position: absolute;
+  inset: -88px 0 0 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(rgba(236, 233, 225, .065) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(236, 233, 225, .050) 1px, transparent 1px);
+  background-size: 88px 88px;
+  -webkit-mask-image: radial-gradient(120% 92% at 50% 108%, #000 0%, rgba(0, 0, 0, .5) 46%, transparent 78%);
+  mask-image: radial-gradient(120% 92% at 50% 108%, #000 0%, rgba(0, 0, 0, .5) 46%, transparent 78%);
+  animation: holoGrid 30s linear infinite !important;
+}
+body.ark-ui[data-glass="solid"][data-theme="light"] .shell > .stage > .stage-holo {
+  background-image:
+    linear-gradient(rgba(46, 43, 34, .06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(46, 43, 34, .045) 1px, transparent 1px);
+}
+/* 内容抬到网格之上（网格是 z-index:0 的定位元素，静态内容会画在它下面） */
+body.ark-ui[data-glass="solid"] .shell > .stage > .feed,
+body.ark-ui[data-glass="solid"] .shell > .stage > .empty,
+body.ark-ui[data-glass="solid"] .shell > .stage > .composer,
+body.ark-ui[data-glass="solid"] .shell > .stage > .stage-head { z-index: 1; }
+/* CRT 扫描：一条 14 秒自上而下走一趟的暗带 */
+body.ark-ui .shell > .stage > .stage-holo::after {
+  content: "";
+  position: absolute; left: 0; right: 0; top: 0; height: 140px;
+  background: linear-gradient(180deg, transparent, rgba(var(--amber-rgb), .05), transparent);
+  will-change: transform;
+  animation: deckVScan 14s linear infinite !important;
+}
+@keyframes deckVScan {
+  from { transform: translate3d(0, -140px, 0); }
+  to   { transform: translate3d(0, 100vh, 0); }
+}
+
+/* ---- 左舷：列表项左侧状态灯 ---- */
+body.ark-ui .sidebar .op-item .when::before {
+  content: "";
+  display: inline-block;
+  width: 4px; height: 4px;
+  margin-right: 7px;
+  background: var(--line);
+  transform: rotate(45deg) translateY(-1px);
+}
+body.ark-ui .sidebar .op-item.running .when::before { background: var(--amber); }
+body.ark-ui .sidebar .op-item.active .when::before { background: var(--head-fg); }
+
+/* 左舷底部：一行系统自述 */
+body.ark-ui .sidebar .side-foot::before {
+  content: "SYS READY · LINK OK · CORE OK";
+  display: block;
+  margin-bottom: 9px;
+  font: 500 8px/1 var(--f-mono);
+  letter-spacing: .18em;
+  color: var(--bone-3);
+  opacity: .45;
+}
+
+/* 指令台头部右侧：接收读数 */
+body.ark-ui .composer .cmp-head::after {
+  content: "RX · 24.6° · 0x00";
+  position: absolute; right: 14px; top: 50%;
+  transform: translateY(-50%);
+  font: 500 8px/1 var(--f-mono); letter-spacing: .16em;
+  color: var(--bone-3); opacity: .45;
+}
+body.ark-ui[data-theme="light"] .composer .cmp-head::after { color: rgba(46, 43, 34, .38); }
+
+/* 当前干员卡：四角细括号 */
+body.ark-ui .hud .op-card::before {
+  content: "";
+  position: absolute; inset: 4px;
+  pointer-events: none;
+  --g: var(--line);
+  background:
+    linear-gradient(var(--g), var(--g)) 0 0 / 8px 1px no-repeat,
+    linear-gradient(var(--g), var(--g)) 0 0 / 1px 8px no-repeat,
+    linear-gradient(var(--g), var(--g)) 100% 0 / 8px 1px no-repeat,
+    linear-gradient(var(--g), var(--g)) 100% 0 / 1px 8px no-repeat,
+    linear-gradient(var(--g), var(--g)) 0 100% / 8px 1px no-repeat,
+    linear-gradient(var(--g), var(--g)) 0 100% / 1px 8px no-repeat,
+    linear-gradient(var(--g), var(--g)) 100% 100% / 8px 1px no-repeat,
+    linear-gradient(var(--g), var(--g)) 100% 100% / 1px 8px no-repeat;
+  opacity: .6;
+}
+
+
+/* ---- 品牌板右端的 LED 阵列 ---- */
+body.ark-ui .tb-brand::before {
+  content: "";
+  position: absolute;
+  right: 8px; top: 50%;
+  width: 10px; height: 14px;
+  margin-top: -7px;
+  background:
+    linear-gradient(#14140f, #14140f) 0 0 / 4px 4px no-repeat,
+    linear-gradient(#14140f, #14140f) 6px 0 / 4px 4px no-repeat,
+    linear-gradient(#14140f, #14140f) 0 5px / 4px 4px no-repeat,
+    linear-gradient(#14140f, #14140f) 6px 5px / 4px 4px no-repeat,
+    linear-gradient(#14140f, #14140f) 0 10px / 4px 4px no-repeat,
+    linear-gradient(#14140f, #14140f) 6px 10px / 4px 4px no-repeat;
+  opacity: .45;
+  z-index: 1;
+}
+
+/* ---- 左舷每行的信号柱：日期后面跟四根小柱 ---- */
+body.ark-ui .sidebar .op-item .when::after {
+  content: "";
+  display: inline-block;
+  width: 14px; height: 8px;
+  margin-left: 7px;
+  vertical-align: -1px;
+  background:
+    linear-gradient(var(--line), var(--line)) 0 4px / 2px 4px no-repeat,
+    linear-gradient(var(--line), var(--line)) 4px 2px / 2px 6px no-repeat,
+    linear-gradient(var(--line), var(--line)) 8px 0 / 2px 8px no-repeat,
+    linear-gradient(var(--line), var(--line)) 12px 3px / 2px 5px no-repeat;
+  opacity: .8;
+}
+body.ark-ui .sidebar .op-item.running .when::after {
+  background:
+    linear-gradient(var(--amber), var(--amber)) 0 4px / 2px 4px no-repeat,
+    linear-gradient(var(--amber), var(--amber)) 4px 2px / 2px 6px no-repeat,
+    linear-gradient(var(--amber), var(--amber)) 8px 0 / 2px 8px no-repeat,
+    linear-gradient(var(--amber), var(--amber)) 12px 3px / 2px 5px no-repeat;
+}
+body.ark-ui .sidebar .op-item.active .when::after {
+  background:
+    linear-gradient(var(--head-fg), var(--head-fg)) 0 4px / 2px 4px no-repeat,
+    linear-gradient(var(--head-fg), var(--head-fg)) 4px 2px / 2px 6px no-repeat,
+    linear-gradient(var(--head-fg), var(--head-fg)) 8px 0 / 2px 8px no-repeat,
+    linear-gradient(var(--head-fg), var(--head-fg)) 12px 3px / 2px 5px no-repeat;
+}
+
+/* ---- 右舷卡片英文小标题后面跟一列刻度，把行端补齐 ---- */
+body.ark-ui .hud-card .sec-h small::after {
+  content: "";
+  display: inline-block;
+  width: 26px; height: 5px;
+  margin-left: 8px;
+  background: repeating-linear-gradient(90deg, currentColor 0 1px, transparent 1px 5px);
+  opacity: .35;
+  vertical-align: 1px;
+}
+
+/* ---- 加码：面板上的功能件（滚动条 / 选中色 / 执行帧 / 读数脚注） ---- */
+
+/* 滚动条也换成仪表件：6px 细轨，轨道带一条 1px 分隔线，滑块是琥珀→灰的
+   渐变；悬停才亮到琥珀。四个滚动容器统一。 */
+body.ark-ui .feed::-webkit-scrollbar,
+body.ark-ui .sidebar::-webkit-scrollbar,
+body.ark-ui .hud::-webkit-scrollbar,
+body.ark-ui .op-list::-webkit-scrollbar,
+body.ark-ui .sys-log::-webkit-scrollbar,
+body.ark-ui .mp-list::-webkit-scrollbar { width: 6px; height: 6px; }
+body.ark-ui .feed::-webkit-scrollbar-track,
+body.ark-ui .sidebar::-webkit-scrollbar-track,
+body.ark-ui .hud::-webkit-scrollbar-track,
+body.ark-ui .op-list::-webkit-scrollbar-track,
+body.ark-ui .sys-log::-webkit-scrollbar-track,
+body.ark-ui .mp-list::-webkit-scrollbar-track {
+  background: transparent;
+  border-left: 1px solid var(--line-soft);
+}
+body.ark-ui .feed::-webkit-scrollbar-thumb,
+body.ark-ui .sidebar::-webkit-scrollbar-thumb,
+body.ark-ui .hud::-webkit-scrollbar-thumb,
+body.ark-ui .op-list::-webkit-scrollbar-thumb,
+body.ark-ui .sys-log::-webkit-scrollbar-thumb,
+body.ark-ui .mp-list::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, rgba(var(--amber-rgb), .40), var(--line) 62%);
+  border-radius: 0;
+}
+body.ark-ui .feed::-webkit-scrollbar-thumb:hover,
+body.ark-ui .sidebar::-webkit-scrollbar-thumb:hover,
+body.ark-ui .hud::-webkit-scrollbar-thumb:hover,
+body.ark-ui .op-list::-webkit-scrollbar-thumb:hover,
+body.ark-ui .sys-log::-webkit-scrollbar-thumb:hover,
+body.ark-ui .mp-list::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, var(--amber), rgba(var(--amber-rgb), .30));
+}
+
+/* 选中文本走信号色，和整体反白语言一致 */
+body.ark-ui ::selection { background: rgba(var(--amber-rgb), .82); color: #0b0b0c; }
+
+/* 指令台四角细括号 + 底部的两条脚注读数（落在下边距里，不咬正文） */
+body.ark-ui .composer .cmp-brk {
+  position: absolute; inset: 3px;
+  pointer-events: none; opacity: .5;
+  --g: var(--line);
+  background:
+    linear-gradient(var(--g), var(--g)) 0 0 / 10px 1px no-repeat,
+    linear-gradient(var(--g), var(--g)) 0 0 / 1px 10px no-repeat,
+    linear-gradient(var(--g), var(--g)) 100% 0 / 10px 1px no-repeat,
+    linear-gradient(var(--g), var(--g)) 100% 0 / 1px 10px no-repeat,
+    linear-gradient(var(--g), var(--g)) 0 100% / 10px 1px no-repeat,
+    linear-gradient(var(--g), var(--g)) 0 100% / 1px 10px no-repeat,
+    linear-gradient(var(--g), var(--g)) 100% 100% / 10px 1px no-repeat,
+    linear-gradient(var(--g), var(--g)) 100% 100% / 1px 10px no-repeat;
+}
+/* 中舱底沿的两条链路读数（放在指令台外面 —— 指令台带 clip-path，
+   写在里面的负数偏移会被整个裁掉） */
+body.ark-ui .deck-cap {
+  position: absolute; bottom: 10px; z-index: 1;
+  font: 500 8px/1 var(--f-mono); font-style: normal; letter-spacing: .16em;
+  color: var(--bone-3); opacity: .55; pointer-events: none;
+}
+body.ark-ui .deck-cap.l { left: 15px; }
+body.ark-ui .deck-cap.r { right: 15px; }
+body.ark-ui[data-theme="light"] .deck-cap { color: rgba(46, 43, 34, .50); }
+
+/* 作战执行中：中舱内缩一圈的虚线警示框，像仪表进入工作状态 */
+body.ark-ui .deck-alert {
+  position: absolute; inset: 8px;
+  z-index: 0; pointer-events: none;
+  border: 1px dashed transparent;
+  opacity: 0;
+  transition: opacity .45s;
+}
+body.ark-ui.busy .deck-alert {
+  border-color: rgba(var(--amber-rgb), .5);
+  animation: deckAlert 2.6s ease-in-out infinite !important;
+}
+@keyframes deckAlert {
+  0%, 100% { opacity: .35; }
+  50%      { opacity: .85; }
+}
+
+/* 右舷列表收尾：一条点线 + 面板终止读数，把滚动到底的空白填住 */
+body.ark-ui .hud-foot {
+  flex: none;
+  display: flex; align-items: center; gap: 10px;
+  margin: 8px 0 2px; padding-top: 10px;
+  border-top: 1px dashed var(--line-soft);
+  font: 500 7.5px/1 var(--f-mono); letter-spacing: .18em;
+  color: var(--bone-3); opacity: .45;
+}
+body.ark-ui .hud-foot i {
+  flex: 1; height: 1px;
+  background: repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px 6px);
+}
+
+/* 顶栏遥测片最前面的一颗工作灯 */
+body.ark-ui .tb-tele::before {
+  content: "";
+  width: 5px; height: 5px;
+  margin-right: 3px;
+  background: var(--amber);
+  box-shadow: 0 0 6px rgba(var(--amber-rgb), .9);
+  animation: tbLed 2.4s ease-in-out infinite !important;
+}
+@keyframes tbLed {
+  0%, 66% { opacity: 1; }
+  78%     { opacity: .16; }
+  90%, 100% { opacity: 1; }
+}
+
+/* ---------- 动效档位 ---------- */
+body.ark-ui[data-fx="normal"] .deck-scan,
+body.ark-ui[data-fx="normal"] .deck-rail::after,
+body.ark-ui[data-fx="normal"] .deck-ret::before,
+body.ark-ui[data-fx="normal"] .deck-alert,
+body.ark-ui[data-fx="normal"] .tb-tele::before,
+body.ark-ui[data-fx="normal"] .stage-holo,
+body.ark-ui[data-fx="normal"] .stage-holo::after { animation: none !important; }
+body.ark-ui[data-fx="normal"] .deck-scan { opacity: 0; }
+body.ark-ui[data-fx="normal"] .tb-tele::before { opacity: 1; }
+body.ark-ui[data-fx="off"] .deck-scan,
+body.ark-ui[data-fx="off"] .deck-rail,
+body.ark-ui[data-fx="off"] .deck-ret,
+body.ark-ui[data-fx="off"] .deck-tag,
+body.ark-ui[data-fx="off"] .deck-alert,
+body.ark-ui[data-fx="off"] .card-no,
+body.ark-ui[data-fx="off"] .hud-foot,
+body.ark-ui[data-fx="off"] .tb-tele,
+body.ark-ui[data-fx="off"] .stage-holo,
+body.ark-ui[data-fx="off"] .composer .cmp-brk,
+body.ark-ui[data-fx="off"] .deck-cap,
+body.ark-ui[data-fx="off"] .sidebar .side-foot::before,
+body.ark-ui[data-fx="off"] .sidebar .op-item .when::before,
+body.ark-ui[data-fx="off"] .composer .cmp-head::after { display: none !important; }
+body.ark-ui[data-fx="off"][data-glass="solid"] .shell > .stage { background-image: none; }
+
+/* ============ 9. 断点：缝隙与比例跟着窗口收 ============ */
+@media (max-width: 1360px) {
+  body.ark-ui .shell { grid-template-columns: 248px minmax(0, 1fr) 284px; }
+  body.ark-ui .tb-tele { display: none; }
+  body.ark-ui .stage-head { padding: 0 24px; }
+  body.ark-ui .feed { padding: 24px 26px 12px; }
+  body.ark-ui .composer { margin: 0 24px 18px; }
+}
+@media (max-width: 1240px) {
+  body.ark-ui .shell { grid-template-columns: 224px minmax(0, 1fr) 252px; }
+}
+@media (max-width: 1120px) {
+  body.ark-ui .deck-tag.tr { display: none; }
+  /* 右舷从这一档起收成抽屉（theme.css 的 .hud{display:none} + .hud-drawer），
+     所以这里必须自己写两栏——body.ark-ui .shell 的特异性压过了原媒体查询。 */
+  body.ark-ui .shell { grid-template-columns: 208px minmax(0, 1fr); }
+  body.ark-ui .stage-head { padding: 0 20px; }
+  body.ark-ui .feed { padding: 22px 20px 12px 40px; }
+  body.ark-ui .composer { margin: 0 20px 16px; }
+}
+@media (max-width: 1000px) {
+  body.ark-ui .shell { grid-template-columns: 200px minmax(0, 1fr); padding: 7px; gap: 7px; }
+  body.ark-ui .stage-head { padding: 0 18px; }
+  body.ark-ui .feed { padding: 20px 18px 10px; }
+  body.ark-ui .composer { margin: 0 18px 14px; }
+}
+@media (max-height: 760px) {
+  body.ark-ui .hud { gap: 10px; padding-top: 12px; }
+  body.ark-ui .stage-head { height: 52px; }
+}

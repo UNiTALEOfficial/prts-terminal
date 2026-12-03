@@ -1,0 +1,554 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'">
+<title>PRTS Terminal</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="theme.css">
+<link rel="stylesheet" href="fluid.css">
+<link rel="stylesheet" href="deck.css">
+<link rel="stylesheet" href="vessel.css">
+</head>
+<body class="booting">
+
+<!-- ========== 显像管覆盖层 ========== -->
+<div class="crt" aria-hidden="true"><i></i><b></b></div>
+<i class="holo-sweep" aria-hidden="true"></i>
+<i id="holoCursor" class="holo-cursor" aria-hidden="true"></i>
+
+<!-- ========== 启动自检 ========== -->
+<div id="boot" class="boot boot2" aria-label="PRTS 启动序列">
+  <div class="sh sh-top"></div><div class="sh sh-bot"></div>
+  <canvas id="bootCv" class="boot-cv" aria-hidden="true"></canvas>
+  <div class="boot-frame">
+    <i class="bk tl"></i><i class="bk tr"></i><i class="bk bl"></i><i class="bk br"></i>
+    <div class="boot-strip top">
+      <span>Rhodes Island Pharmaceuticals Inc.</span>
+      <span id="bootTid">Terminal ID ----</span>
+      <span id="bootClock">----.--.-- --:--:--</span>
+    </div>
+    <div class="boot-center">
+      <div id="bootTitle" class="boot-title2">&nbsp;</div>
+      <div id="bootSub2" class="boot-sub2">&nbsp;</div>
+      <div id="bootWelcome" class="boot-welcome">&nbsp;</div>
+    </div>
+    <div class="boot-low2">
+      <ol id="bootLog" class="boot-log"></ol>
+      <div class="boot-prog">
+        <div class="segs" id="bootSegs"></div>
+        <b id="bootPct">000%</b>
+      </div>
+    </div>
+    <div class="boot-strip bot">
+      <span class="caution"></span>
+      <span id="bootBuild">Boot sequence  Build 4.2.2</span>
+      <span class="skip">点击任意处跳过</span>
+    </div>
+  </div>
+</div>
+
+<!-- ========== 标题栏 ========== -->
+<header class="titlebar">
+  <i class="deck-scan" aria-hidden="true"></i>
+  <div class="tb-brand">
+    <svg viewBox="0 0 20 20" class="tb-emblem" aria-hidden="true"><polygon points="10,1 19,10 10,19 1,10"/><polygon points="10,6 14,10 10,14 6,10" class="c"/></svg>
+    <span class="tb-name">PRTS</span>
+    <span class="tb-cn">罗德岛终端服务</span>
+    <span id="demoBadge" class="tb-demo" hidden>演示模式</span>
+  </div>
+  <div class="tb-status">
+    <span id="linkDot" class="dot"></span>
+    <span id="linkText">链路待机</span>
+    <span class="tb-sep"></span>
+    <span id="clock" class="tb-clock">--:--:--</span>
+    <span class="tb-sep"></span>
+    <span class="tb-ticker"><i>PRTS</i><span id="ticker">&nbsp;</span></span>
+  </div>
+  <i class="tb-bar" aria-hidden="true"></i>
+  <i class="tb-hazard" aria-hidden="true"></i>
+  <span class="tb-tele" aria-hidden="true"><b>SYS</b><u>04</u><s>/</s><b>CORE</b><u>88</u><s>/</s><b>0x</b><u>7F3A</u></span>
+  <div class="tb-win">
+    <button id="winMin" title="最小化" aria-label="最小化"><svg viewBox="0 0 10 10"><path d="M1 5h8"/></svg></button>
+    <button id="winMax" title="最大化" aria-label="最大化"><svg viewBox="0 0 10 10"><rect x="1.5" y="1.5" width="7" height="7"/></svg></button>
+    <button id="winClose" class="close" title="关闭" aria-label="关闭"><svg viewBox="0 0 10 10"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7"/></svg></button>
+  </div>
+</header>
+
+<div class="shell">
+  <!-- ========== 左栏：作战记录 ========== -->
+  <aside class="sidebar">
+    <button id="newOp" class="btn-new">
+      <span class="plus" aria-hidden="true"><svg viewBox="0 0 26 26"><path d="M13 9v8M9 13h8"/></svg></span>
+      <span><b>新建作战</b><small>New operation</small></span>
+    </button>
+    <div class="sec-h"><b>作战记录</b><small>Operation log</small></div>
+    <label class="op-search">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
+      <input id="opSearch" placeholder="检索作战记录（Ctrl+K）" autocomplete="off" spellcheck="false">
+    </label>
+    <ul id="opList" class="op-list"></ul>
+    <div class="side-stat" aria-hidden="true">
+      <span>记录 <b id="opCount">0</b></span>
+      <span>运行 <b id="opRun">0</b></span>
+      <span class="side-stat-bars"><u></u><u></u><u></u><u></u><u></u><u></u><u></u><u></u></span>
+    </div>
+    <div class="side-foot">
+      <button id="openSettings" class="btn-ghost wide">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.4"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/></svg>
+        <span><b>终端设置</b><small>Config</small></span>
+      </button>
+    </div>
+    <i class="deck-rail side" aria-hidden="true"></i>
+  </aside>
+
+  <!-- ========== 中栏：对话记录 ========== -->
+  <main class="stage">
+    <i class="stage-holo" aria-hidden="true"></i>
+    <div class="v-deco" aria-hidden="true">
+      <i class="vd-rain r1" data-rain></i>
+      <i class="vd-rain r2" data-rain></i>
+      <i class="vd-rain r3" data-rain></i>
+      <i class="vd-sweep"></i>
+      <i class="vd-pulse p1"></i>
+      <i class="vd-pulse p2"></i>
+      <i class="vd-drift d1"></i>
+      <i class="vd-drift d2"></i>
+      <i class="vd-drift d3"></i>
+      <i class="vd-ticks"></i>
+      <i class="vd-spark s1"></i>
+      <i class="vd-spark s2"></i>
+      <i class="vd-scan"></i>
+      <i class="vd-arc a1"></i>
+      <i class="vd-arc a2"></i>
+      <i class="vd-dots"></i>
+      <span class="vd-reticle"><i></i><b></b></span>
+      <i class="vd-glow g1"></i>
+      <i class="vd-glow g2"></i>
+      <span class="vd-eq" aria-hidden="true"><u></u><u></u><u></u><u></u><u></u><u></u><u></u><u></u><u></u><u></u><u></u><u></u></span>
+    </div>
+    <div class="v-curfx" id="vCurFx" aria-hidden="true">
+      <i class="vd-x"></i>
+      <i class="vd-h"></i>
+      <i class="vd-lens"></i>
+      <i class="vd-dot"></i>
+      <span class="vd-ring" id="vRing"><u></u></span>
+      <i class="vd-marq" id="vMarq"><b id="vMarqCnt"></b></i>
+    </div>
+    <i class="deck-alert" aria-hidden="true"></i>
+    <i class="deck-ret" aria-hidden="true"></i>
+    <i class="deck-tag tl" aria-hidden="true">SEC.04 · NODE 07</i>
+    <i class="deck-tag tr" aria-hidden="true">FRAME 8F2A · 117.32/24.61</i>
+    <i class="stage-brk" aria-hidden="true"></i>
+    <b class="stage-rail" aria-hidden="true">RHODES ISLAND / PRTS CORE</b>
+    <i class="v-angle tl" aria-hidden="true"></i>
+    <i class="v-angle tr" aria-hidden="true"></i>
+    <i class="v-angle bl" aria-hidden="true"></i>
+    <i class="v-angle br" aria-hidden="true"></i>
+    <i class="v-rule" aria-hidden="true"></i>
+    <button class="v-cursor" id="vCursor" type="button" title="点击跳到记录末尾（Shift+点击回到顶部）"><i aria-hidden="true"></i></button>
+    <b class="v-mark" aria-hidden="true">04<small>RHODES / SECTOR</small></b>
+    <div class="stage-head">
+      <div class="op-code" id="opCode">OP-NEW</div>
+      <div class="op-title" id="opTitle">未命名作战</div>
+      <div class="op-state" id="opState"><i></i><span>待命</span></div>
+      <div class="sh-meta" aria-hidden="true"><span id="shHex">0x0000</span><i class="sh-bars"><u></u><u></u><u></u><u></u><u></u></i></div>
+      <div class="sh-tele" aria-hidden="true">
+        <span class="sh-t"><b>SEC</b><i>04</i></span>
+        <span class="sh-t"><b>NODE</b><i>07</i></span>
+        <span class="sh-t"><b>RX</b><i id="shRx">0.0</i></span>
+        <span class="sh-t"><b>FRAME</b><i id="shFrame">8F2A</i></span>
+        <span class="sh-t sh-read"><b>READ</b><i id="vRead">END</i></span>
+        <span class="sh-t sh-cur"><b>CUR</b><i id="shCur">----·----</i></span>
+        <span class="sh-load" id="shLoadBox" title="点击切换：负载 / 温度 / 延迟"><b id="shLoadLabel">LOAD</b><i id="shLoadNum">06</i><span id="shLoad"><u></u><u></u><u></u><u></u><u></u><u></u><u></u><u></u></span></span>
+      </div>
+    </div>
+
+    <div id="feed" class="feed" tabindex="0" aria-live="polite"></div>
+
+    <div id="empty" class="empty">
+      <span class="empty-word" aria-hidden="true">PRTS</span>
+      <i class="empty-scan" aria-hidden="true"></i>
+      <div class="empty-tags" aria-hidden="true"><span>SYS.CORE</span><span>SEC.04</span><span>LINK.OK</span></div>
+      <div class="empty-emblem-wrap">
+        <div class="empty-rings" aria-hidden="true">
+          <div class="ring-a"><svg viewBox="0 0 240 240"><circle cx="120" cy="120" r="116"/><path d="M120 4v18M120 218v18M4 120h18M218 120h18"/></svg></div>
+          <div class="ring-b"><svg viewBox="0 0 240 240"><circle cx="120" cy="120" r="100" stroke-dasharray="2 10"/><path d="M120 20 L132 8"/></svg></div>
+          <div class="ring-c"><svg viewBox="0 0 240 240"><circle cx="120" cy="120" r="78" stroke-dasharray="34 200"/></svg></div>
+          <div class="ring-d"><svg viewBox="0 0 240 240"><circle cx="120" cy="120" r="58" stroke-dasharray="1 6"/></svg></div>
+        </div>
+        <svg class="empty-emblem" viewBox="0 0 120 120" aria-hidden="true">
+          <polygon points="60,6 114,60 60,114 6,60" class="em-outer"/>
+          <polygon points="60,24 96,60 60,96 24,60" class="em-mid"/>
+          <polygon points="60,44 76,60 60,76 44,60" class="em-core"/>
+        </svg>
+      </div>
+      <i class="empty-tick left" aria-hidden="true"></i>
+      <i class="empty-tick right" aria-hidden="true"></i>
+      <i class="empty-bar" aria-hidden="true"></i>
+      <p class="empty-line" id="greet">博士，PRTS 已就绪。请下达指令。</p>
+      <p class="empty-hint" id="greetSub">PRTS 可以在部署区域内读写文件、执行命令、联网检索。涉及修改的操作会先向你申请批准。</p>
+      <div class="empty-chips" id="chips"></div>
+    </div>
+
+    <i class="deck-cap l" aria-hidden="true">CMD LINK · 0x04 · READY</i>
+    <i class="deck-cap r" aria-hidden="true">TX 0.0 KB/S · UTF-8 · E2E</i>
+
+    <form id="composer" class="composer">
+      <i class="cmp-brk" aria-hidden="true"></i>
+      <div class="ark-load" aria-hidden="true"></div>
+      <i class="cmp-scan" aria-hidden="true"></i>
+      <i class="brk" aria-hidden="true"></i>
+      <div class="cmp-head">
+        <span class="cmp-label"><b>指令输入</b><small>Command input</small></span>
+        <span class="cmp-hint">Enter 执行　Shift+Enter 换行　可拖入文件 / Ctrl+V 粘贴截图</span>
+      </div>
+      <div id="attach" class="attach"></div>
+      <textarea id="input" rows="1" placeholder="向 PRTS 下达指令……" spellcheck="false"></textarea>
+      <div class="cmp-bar">
+        <div class="zone-wrap" id="zoneWrap">
+          <button type="button" id="zoneBtn" class="btn-zone" aria-haspopup="listbox" aria-expanded="false" title="部署区域（Ctrl+O）">
+            <svg viewBox="0 0 16 16" class="zb-ico" aria-hidden="true"><path d="M1.5 3.5h4.2l1.4 1.6h7.4v8.4H1.5z"/><path d="M1.5 6.5h13" class="zb-l"/></svg>
+            <span class="zb-txt"><b id="zoneName">选择文件夹</b><small id="zoneSub">Working folder</small></span>
+            <i class="zb-lock" id="zoneLock" hidden title="作战已开始，部署区域已锁定">LOCK</i>
+            <svg viewBox="0 0 10 10" class="zb-car" aria-hidden="true"><path d="M2 6.5L5 3.5l3 3"/></svg>
+          </button>
+        </div>
+        <div id="zonePop" class="mdl-pop zone-pop" hidden role="listbox">
+          <div class="zp-head"><b>部署区域</b><small>Working folder</small><span id="zpCount" class="mp-count"></span></div>
+          <div class="zp-cur" id="zpCur"></div>
+          <div id="zpList" class="mp-list"></div>
+          <div class="mp-foot">
+            <span id="zpNote"></span>
+            <button type="button" id="zpOpen" class="mp-link">在资源管理器中打开</button>
+            <button type="button" id="zpPick" class="mp-link">选择其他文件夹…</button>
+          </div>
+        </div>
+        <button type="button" id="attachBtn" class="btn-ghost sm" title="附加文件">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 4.5l-5 5a1.4 1.4 0 0 0 2 2l5.5-5.5a2.8 2.8 0 0 0-4-4L3.5 7.5a4.2 4.2 0 0 0 6 6l4-4"/></svg>
+          <span>附加文件</span>
+        </button>
+        <label class="perm-select" title="权限模式">
+          <span>权限</span>
+          <select id="permMode">
+            <option value="default">逐项批准</option>
+            <option value="acceptEdits">自动批准文件编辑</option>
+            <option value="bypassPermissions">全部自动执行</option>
+            <option value="plan">仅规划，不执行</option>
+          </select>
+        </label>
+        <span class="grow"></span>
+        <div class="mdl-wrap" id="mdlWrap">
+          <button type="button" id="modelBtn" class="btn-model" aria-haspopup="listbox" aria-expanded="false" title="选择模型（Ctrl+M）">
+            <i class="mdl-dot" id="modelDot"></i>
+            <span class="mdl-txt"><b id="modelName">选择模型</b><small id="modelProv">Model</small></span>
+            <span class="mdl-eff" id="modelEff" hidden></span>
+            <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 6.5L5 3.5l3 3"/></svg>
+          </button>
+          <div id="modelPop" class="mdl-pop" hidden role="listbox">
+            <div class="mp-head">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
+              <input id="modelSearch" placeholder="搜索模型或链路……" autocomplete="off" spellcheck="false">
+              <span id="modelCount" class="mp-count"></span>
+            </div>
+            <div class="mp-effort">
+              <div class="mpe-l"><b>推理强度</b><small>Reasoning</small></div>
+              <div class="mpe-seg" id="effortSeg" role="radiogroup" aria-label="推理强度"></div>
+            </div>
+            <div class="mpe-note" id="effortNote"></div>
+            <div id="modelList" class="mp-list"></div>
+            <div class="mp-foot">
+              <span>↑↓ 选择　Alt+←→ 推理强度　Enter 确认</span>
+              <button type="button" id="modelManage" class="mp-link">管理 API</button>
+              <button type="button" id="modelRescan" class="mp-link">重新侦测</button>
+            </div>
+          </div>
+        </div>
+        <button type="button" id="stopBtn" class="btn-abort" hidden><span><b>中止</b><small>Abort</small></span></button>
+        <button type="submit" id="sendBtn" class="btn-exec"><span><b>执行</b><small>Execute</small></span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 1.5L9 6l-6 4.5z"/></svg></button>
+      </div>
+    </form>
+  </main>
+
+  <!-- ========== 右栏：HUD ========== -->
+  <aside class="hud">
+    <section class="hud-card operator">
+      <i class="card-no" aria-hidden="true"></i>
+      <div class="sec-h"><b>当前干员</b><small>Operator</small></div>
+      <div class="op-card">
+        <i class="brk amber inset" aria-hidden="true"></i>
+        <div class="op-av-wrap"><i class="op-ring"></i><svg viewBox="0 0 48 48" class="op-avatar" aria-hidden="true"><polygon points="24,2 46,24 24,46 2,24"/><polygon points="24,12 36,24 24,36 12,24" class="m"/><polygon points="24,19 29,24 24,29 19,24" class="c"/></svg></div>
+        <div class="op-meta">
+          <div class="op-name">PRTS</div>
+          <div class="op-model" id="hudModel">模型：默认</div>
+          <div class="op-status" id="hudStatus"><i></i><span>待命</span></div>
+        </div>
+        <canvas id="fxWave" class="op-wave" aria-hidden="true"></canvas>
+      </div>
+      <div class="op-foot" aria-hidden="true">
+        <span class="op-stars" id="opStars">★★★★★★</span>
+        <span class="op-cls" id="opClass">辅助</span>
+        <span class="op-elite" id="opElite">E0</span>
+        <span class="op-trust"><i><u id="opTrustBar"></u></i><b id="opTrust">20%</b></span>
+      </div>
+    </section>
+
+    <section class="hud-card sanity-card">
+      <i class="card-no" aria-hidden="true"></i>
+      <div class="sec-h"><b>理智</b><small>Sanity · 上下文余量</small></div>
+      <div class="sanity">
+        <div class="sanity-num"><span id="sanNow">200</span><small>/ <span id="sanMax">200</span>K</small></div>
+        <div class="sanity-bar"><i id="sanBar"></i></div>
+        <div class="sanity-note" id="sanNote">上下文越满，理智越低；耗尽前 PRTS 会自动压缩记忆。</div>
+        <div class="sanity-meta" aria-hidden="true">
+          <span>时长 <b id="sanDur">00:00:00</b></span>
+          <span>每轮 <b id="sanRate">—</b></span>
+          <span>可撑 <b id="sanTurns">—</b> 轮</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="hud-card cost-card">
+      <i class="card-no" aria-hidden="true"></i>
+      <div class="sec-h"><b>缓存</b><small>Cache · 复用</small></div>
+      <dl class="stats">
+        <div><dt>输入</dt><dd id="stIn">0</dd></div>
+        <div><dt>输出</dt><dd id="stOut">0</dd></div>
+        <div><dt>回合</dt><dd id="stTurns">0</dd></div>
+        <div><dt>命中率</dt><dd id="stHit">—</dd></div>
+      </dl>
+      <div class="meter hit-meter" aria-hidden="true"><i id="hitBar"></i></div>
+    </section>
+
+    <section class="hud-card bridge-card">
+      <i class="card-no" aria-hidden="true"></i>
+      <div class="sec-h"><b>舰桥</b><small>Bridge</small></div>
+      <div class="bridge">
+        <div><span>航行状态</span><b id="brNav" class="ok">航行中</b></div>
+        <div><span>天灾预警</span><b id="brCat" class="ok">无</b></div>
+        <div><span>信使预报</span><b id="brEta" class="ok">安全窗口</b></div>
+        <div><span>源石浓度</span><b id="brOri">0.00%</b><i class="br-bar"><u id="brOriBar"></u></i></div>
+        <div><span>本舰坐标</span><b id="brPos">加密</b></div>
+        <div class="br-radar"><span class="radar-wrap"><svg viewBox="0 0 64 64" aria-hidden="true">
+          <circle cx="32" cy="32" r="29" class="rg"/><circle cx="32" cy="32" r="19" class="rg"/><circle cx="32" cy="32" r="9" class="rg"/>
+          <path d="M32 3v6M32 55v6M3 32h6M55 32h6" class="rt"/>
+          <circle cx="32" cy="32" r="2" class="rdot"/>
+        </svg><i class="rneedle"><svg viewBox="0 0 64 64" aria-hidden="true">
+          <path d="M32 32 L32 6" class="rn"/><path d="M32 32 L60 32" class="rn2"/></svg></i></span><span class="br-radar-t">推演</span></div>
+      </div>
+    </section>
+
+    <section class="hud-card grow-card todo-card">
+      <i class="card-no" aria-hidden="true"></i>
+      <div class="sec-h"><b>任务目标</b><small>Objectives</small></div>
+      <ul id="todos" class="todos"><li class="todo-empty">PRTS 规划多步任务时，目标会列在这里。</li></ul>
+      <div class="todo-meta" aria-hidden="true"><span id="todoCount">0 / 0</span><div class="meter"><i id="todoBar"></i></div></div>
+    </section>
+
+    <section class="hud-card zone-card">
+      <i class="card-no" aria-hidden="true"></i>
+      <div class="sec-h"><b>部署区域</b><small>Working folder</small></div>
+      <div class="zone">
+        <div class="zone-path" id="zonePath">未选择</div>
+        <div class="zone-btns">
+          <button id="zonePick" class="btn-ghost sm">更换</button>
+          <button id="zoneOpen" class="btn-ghost sm">打开</button>
+        </div>
+        <div class="zone-note" id="zoneNote"></div>
+      </div>
+    </section>
+
+    <section class="hud-card sanction-card">
+      <i class="card-no" aria-hidden="true"></i>
+      <div class="sec-h"><b>作战许可</b><small>Sanction</small></div>
+      <div class="sanction">
+        <b class="san-stamp" id="sanStamp">Ⅲ</b>
+        <div class="san-meta">
+          <div class="san-lv" id="sanLv">三级审批</div>
+          <div class="san-sub" id="sanSub">每次读写需博士确认</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="hud-card log-card">
+      <i class="card-no" aria-hidden="true"></i>
+      <button id="logToggle" class="log-toggle"><span class="sec-h inline"><b>系统日志</b><small>System log</small></span><span id="logCount" class="log-count">0</span></button>
+      <pre id="sysLog" class="sys-log" hidden></pre>
+    </section>
+    <div class="hud-foot" aria-hidden="true"><span>END OF PANEL</span><i></i><span>SYS.04</span></div>
+    <i class="deck-rail hud-r" aria-hidden="true"></i>
+  </aside>
+</div>
+
+<!-- ========== 舰体底带 ========== -->
+<footer class="vessel-foot" aria-hidden="true">
+  <span class="vf-brand"><i></i>RHODES ISLAND</span>
+  <span class="vf-barcode"></span>
+  <span class="vf-kv">SYS<b>04</b></span>
+  <span class="vf-kv">SEC<b>03</b></span>
+  <span class="vf-kv">LINK<b id="vfLink">IDLE</b></span>
+  <span class="vf-kv vf-freq">FREQ<b>13.8</b></span>
+  <span class="vf-load"><b>PWR</b><i id="vfLoad"><u></u><u></u><u></u><u></u><u></u><u></u></i></span>
+  <span class="vf-grow"></span>
+  <span class="vf-tag">PRTS · TERMINAL SERVICE</span>
+  <span class="vf-clock" id="vfClock">--:--:--</span>
+  <span class="vf-ver">v4.2.2</span>
+</footer>
+
+<!-- ========== 权限申请 / 提问 ========== -->
+<div id="reqLayer" class="layer" hidden>
+  <div class="dialog req" role="dialog" aria-modal="true" aria-labelledby="reqTitle">
+    <div class="dlg-stripe"></div>
+    <i class="brk inset" aria-hidden="true"></i>
+    <div class="dlg-h"><b id="reqTitle">权限申请</b><small id="reqSub">Authorization required</small></div>
+    <div id="reqBody" class="dlg-body"></div>
+    <div id="reqBtns" class="dlg-btns"></div>
+  </div>
+</div>
+
+<!-- ========== 设置 ========== -->
+<div id="setLayer" class="layer" hidden>
+  <div class="dialog settings" role="dialog" aria-modal="true" aria-labelledby="setTitle">
+    <div class="dlg-stripe cyan"></div>
+    <i class="brk inset" aria-hidden="true"></i>
+    <div class="dlg-h"><b id="setTitle">终端设置</b><small>Config</small><button class="dlg-x" id="setClose" aria-label="关闭">×</button></div>
+    <form id="setForm" class="dlg-body form">
+      <fieldset>
+        <legend>API 链路</legend>
+        <p class="row-note">可以添加多条 API。保存后会自动识别服务方并拉取可用模型，所有模型都会出现在「执行」左侧的模型选择器里。</p>
+        <div id="provList" class="prov-list"></div>
+        <div id="provEdit" class="prov-edit" hidden>
+          <div class="pe-h"><b id="peTitle">新增链路</b><small>Uplink editor</small></div>
+          <div class="row-2">
+            <label>名称（可留空，自动用域名）<input id="peName" autocomplete="off" placeholder="例如：opentech 中转"></label>
+            <label>鉴权方式
+              <select id="peAuth">
+                <option value="x-api-key">x-api-key（多数中转）</option>
+                <option value="bearer">Authorization: Bearer</option>
+              </select>
+            </label>
+          </div>
+          <label>Base URL<input id="peBase" autocomplete="off" placeholder="https://你的中转地址（不要带 /v1，留空为 Anthropic 官方）"></label>
+          <label>API Key<input id="peKey" type="password" autocomplete="off" placeholder="sk-…（编辑已有链路时留空表示不修改）"></label>
+          <div class="row-btns">
+            <button type="button" id="peCancel" class="btn-ghost sm">取消</button>
+            <button type="button" id="peSave" class="btn-exec sm"><span><b>保存并侦测</b><small>Save &amp; scan</small></span></button>
+            <span id="peOut" class="test-out"></span>
+          </div>
+        </div>
+        <div class="row-btns"><button type="button" id="provAdd" class="btn-ghost sm">＋ 添加 API</button></div>
+        <label>轻量模型（后台小任务用，留空用默认）<input name="fastModel" placeholder="例如 claude-haiku-4-5"></label>
+      </fieldset>
+      <fieldset>
+        <legend>作战参数</legend>
+        <div class="row-2">
+          <label>思考预算（tokens，0 为关闭）<input name="maxThinkingTokens" type="number" min="0" step="1024"></label>
+          <label>上下文窗口（tokens）<input name="contextWindow" type="number" min="8000" step="1000"></label>
+        </div>
+        <label>默认权限模式
+          <select name="permissionMode">
+            <option value="default">逐项批准</option>
+            <option value="acceptEdits">自动批准文件编辑</option>
+            <option value="bypassPermissions">全部自动执行</option>
+            <option value="plan">仅规划，不执行</option>
+          </select>
+        </label>
+        <label>默认部署区域<span class="inline-pick"><input name="defaultCwd" placeholder="新建作战时使用的工作目录"><button type="button" id="pickDefaultCwd" class="btn-ghost sm">选择</button></span></label>
+        <label>Git Bash 路径（Windows 执行命令需要，自动检测失败时填写）<input name="gitBashPath" placeholder="C:\Program Files\Git\bin\bash.exe"></label>
+      </fieldset>
+      <fieldset>
+        <legend>退出与后台</legend>
+        <label>点窗口 × 时
+          <select name="closeAction">
+            <option value="ask">每次都问：收进托盘 / 完全退出 / 取消</option>
+            <option value="tray">收进托盘：窗口隐藏，作战继续在后台跑</option>
+            <option value="quit">直接退出：中止正在进行的作战</option>
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" name="backgroundRun"> 收进托盘后让作战继续运行，结束时用系统通知提醒</label>
+        <div class="row-btns">
+          <button type="button" id="trayNow" class="btn-ghost sm">立即收进托盘</button>
+          <button type="button" id="quitNow" class="btn-ghost sm danger">完全退出 PRTS</button>
+        </div>
+        <p class="row-note">收进托盘后程序仍在运行，托盘图标在任务栏右下角（可能在折叠区里），点一下就能回来；再双击 <code>启动PRTS.bat</code> 也会把窗口叫回来，不会开出第二个实例。作战进行中收进托盘时 PRTS 会关掉后台节流，作战照常全速跑，跑完自动恢复省电。</p>
+      </fieldset>
+      <fieldset>
+        <legend>长期记忆</legend>
+        <p class="row-note">PRTS 每次作战都会读取这里的记忆（你的偏好、各门作业的格式约定等）。你让它「记住」什么，它会自己写进去；也可以直接打开文件夹手动编辑。</p>
+        <div id="memList" class="mem-list"></div>
+        <div class="row-btns"><button type="button" id="memOpen" class="btn-ghost sm">打开记忆文件夹</button></div>
+      </fieldset>
+      <fieldset>
+        <legend>人格与外观</legend>
+        <label>附加系统提示词<textarea name="systemAppend" rows="4"></textarea></label>
+        <div class="row-btns"><button type="button" id="resetPrompt" class="btn-ghost sm">恢复默认提示词</button></div>
+        <label>界面主题
+          <select name="theme">
+            <option value="light">浅色：游戏内灰白面板</option>
+            <option value="dark">深色：同一排版的深色版</option>
+          </select>
+        </label>
+        <label>信号色
+          <select name="scheme">
+            <option value="amber">琥珀：罗德岛制式（默认）</option>
+            <option value="crimson">赤红：源石警戒</option>
+            <option value="abyss">青蓝：深海猎手</option>
+            <option value="mono">素白：只用黑白</option>
+          </select>
+        </label>
+        <label>界面质感
+          <select name="glass">
+            <option value="fluid">流体玻璃：半透明磨砂 + 缓缓流动的背景光雾</option>
+            <option value="solid">制式：实色面板、硬边直角</option>
+          </select>
+        </label>
+        <label>界面动效
+          <select name="fx">
+            <option value="full">满配：再加显像管、扫描线、旋转准星</option>
+            <option value="normal">标准：面板入场、消息滑入、执行进度条</option>
+            <option value="lite">轻量：保留静态纹理，关掉持续动画（低配机器）</option>
+            <option value="off">关闭：完全静态</option>
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" name="bootAnimation"> 启动时播放自检动画</label>
+        <label class="check"><input type="checkbox" name="bootSound"> 启动音效（实时合成，与动画同步）</label>
+        <label>开机配乐
+          <select name="score">
+            <option value="lifeline">序曲：钢琴 + 弦乐（《生命流》的走向）</option>
+            <option value="ambient">旧版：气声铺底 + 稀疏铃音</option>
+          </select>
+        </label>
+        <label>音量 <span id="volOut" class="vol-out"></span><input type="range" name="soundVolume" min="0" max="100" step="5"></label>
+        <p class="row-note">想直接用《生命流》原曲：把音频文件（.mp3 / .ogg / .m4a / .wav / .flac）放进安装目录的 <code>sounds</code> 文件夹，命名成 <code>boot.mp3</code>，或者干脆保持原名——文件名里带「生命流」也会被认出来。检测到之后 PRTS 会整段放你的音乐，自己合成的序曲自动让开。没放音乐时播放合成的「序曲」：钢琴 + 弦乐，按《生命流》的走向写的。更新不会动这个文件夹。</p>
+        <div class="row-btns"><button type="button" id="soundTest" class="btn-ghost sm">试听</button><button type="button" id="soundOpen" class="btn-ghost sm">打开 sounds 文件夹</button><span id="soundState" class="test-out"></span></div>
+      </fieldset>
+    </form>
+    <div class="dlg-btns">
+      <button type="button" id="setCancel" class="btn-ghost">取消</button>
+      <button type="button" id="setSave" class="btn-exec sm"><span><b>保存</b><small>Save</small></span></button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+<div id="opMenu" class="op-menu" hidden role="menu">
+  <button type="button" data-act="rename" role="menuitem"><b>重命名</b><small>F2</small></button>
+  <button type="button" data-act="zone" role="menuitem"><b>打开部署区域</b><small>Folder</small></button>
+  <button type="button" data-act="copy" role="menuitem"><b>复制作战代号</b><small>Code</small></button>
+  <i class="om-sep"></i>
+  <button type="button" data-act="delete" class="danger" role="menuitem"><b>删除作战记录</b><small>Delete</small></button>
+</div>
+<div id="dropLayer" class="drop-layer" hidden><div class="dl-box"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M6 9l6-6 6 6"/><path d="M3 15v5h18v-5"/></svg><b>松开以附加文件</b><small>Drop files or images</small></div></div>
+<div id="opBanner" class="op-banner" hidden><div class="ob-band"><div class="ob-stripe"></div><div class="ob-main"><b id="obCn"></b><small id="obEn"></small></div><div class="ob-side"><span id="obCode"></span><span id="obStars"></span></div><div class="ob-stripe r"></div></div></div>
+
+<script src="models.js"></script>
+<script src="markdown.js"></script>
+<script src="mock.js"></script>
+<script src="fx.js"></script>
+<script src="sound.js"></script>
+<script src="hud.js"></script>
+<script src="boot.js"></script>
+<script src="persist.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

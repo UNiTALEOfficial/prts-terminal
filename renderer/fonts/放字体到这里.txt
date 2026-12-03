@@ -1,0 +1,12 @@
+把字体文件按下面的名字放进这个文件夹，重启 PRTS 后生效（也可以直接安装到 Windows，程序会自动识别）。
+所有推荐字体都可免费商用（SIL OFL 或厂商免费授权）。
+
+display.ttf    英文标题 / 数字     推荐 Orbitron Bold      https://fonts.google.com/specimen/Orbitron
+tech.ttf       英文标签常规        推荐 Rajdhani Medium    https://fonts.google.com/specimen/Rajdhani
+tech-bold.ttf  英文标签粗体        推荐 Rajdhani SemiBold
+cn.ttf         中文正文            推荐 HarmonyOS Sans SC Regular / MiSans
+cn-bold.ttf    中文标题            推荐 HarmonyOS Sans SC Bold
+mono.ttf       代码 / 数据流       推荐 JetBrains Mono
+
+最接近游戏原版的英文字体是 Novecento Wide（安装到系统后会被自动优先使用）。
+什么都不放也能用：程序会回退到 Windows 自带的 Bahnschrift 和微软雅黑。

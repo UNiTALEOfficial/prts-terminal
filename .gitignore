@@ -1,0 +1,25 @@
+# 依赖
+node_modules/
+
+# 更新器自己产生的备份、已应用的更新包、下次启动才替换的 update.bat
+backup/
+update.bat.new
+prts-update-*.zip
+.needs-npm
+
+# 运行时资产：sounds 里是游戏原声音效，有版权，不进仓库；
+# 缺了不影响启动，只是没有开机音。
+sounds/
+
+# 用户自己放进去的字体（放字体到这里.txt 保留）
+renderer/fonts/*
+!renderer/fonts/放字体到这里.txt
+
+# 本机生成的快捷方式（里面是本机绝对路径）
+*.lnk
+
+# 杂项
+*.log
+*.tmp
+Thumbs.db
+desktop.ini

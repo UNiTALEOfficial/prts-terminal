@@ -1,0 +1,500 @@
+/* =========================================================
+   PRTS 流体玻璃（3.8.0）
+   设置 → 人格与外观 → 界面质感。
+
+   theme.css 那套是「实色 + 1px 细线 + 直角」的制式面板，这层在它上面叠
+   一层玻璃质感，不改配色语言：结构仍是黑白 + 橙色信号，只是把每一块面板
+   换成半透明磨砂，底下的背景光雾缓缓流动，透上来。
+
+   三条约束：
+   1. 只给「固定的几个容器」上 backdrop-filter（侧栏 / 右栏 / 标题栏 /
+      输入框 / 对话框）。聊天流里的工具块数量会到上千，每个都开模糊会在
+      滚动时把 GPU 吃干净，所以它们只用半透明底。
+   2. 背景两层伪元素只用 transform 做漂移，blur 结果被提升成独立层，
+      不参与每帧重绘。
+   3. 浅色主题单独一套数值：白玻璃 + 淡暖雾，边线用深色细线，不然在
+      纸面底色上完全看不见。
+   ========================================================= */
+
+body[data-glass="fluid"] {
+  --g-panel: linear-gradient(140deg, rgba(255, 255, 255, .075), rgba(255, 255, 255, .012) 38%, rgba(255, 255, 255, .03)),
+             rgba(26, 28, 38, .46);
+  --g-panel-2: rgba(20, 22, 30, .50);
+  --g-rim: rgba(255, 255, 255, .12);
+  --g-rim-soft: rgba(255, 255, 255, .055);
+  --g-hi: rgba(255, 255, 255, .13);
+  --g-drop: 0 24px 60px -28px rgba(0, 0, 0, .9);
+  --g-blur: blur(24px) saturate(1.45);
+  background: #06060b;
+}
+
+body[data-glass="fluid"][data-theme="light"] {
+  --g-panel: linear-gradient(140deg, rgba(255, 255, 255, .80), rgba(255, 255, 255, .30) 40%, rgba(255, 255, 255, .55)),
+             rgba(252, 251, 247, .42);
+  --g-panel-2: rgba(255, 255, 255, .55);
+  --g-rim: rgba(18, 18, 14, .12);
+  --g-rim-soft: rgba(18, 18, 14, .07);
+  --g-hi: rgba(255, 255, 255, .95);
+  --g-drop: 0 24px 60px -30px rgba(40, 38, 30, .38);
+  background: #dedad1;
+  /* 浅色主题的左右两栏本来就是深色仪表轨（浅字），玻璃化之后仍然是深色，
+     只是变成半透明；这里单独给一组深色玻璃数值。
+     透明度不能太低：下面垫的是浅色纸面，压不到 0.85 以上浅字就糊了。 */
+  --g-rail: linear-gradient(140deg, rgba(255, 255, 255, .10), rgba(255, 255, 255, .015) 42%, rgba(255, 255, 255, .05)),
+            rgba(9, 9, 12, .88);
+  --g-rail-hi: rgba(255, 255, 255, .14);
+  --g-rail-rim: rgba(255, 255, 255, .16);
+}
+
+/* ---------- 背景：两层缓慢漂移的光雾 ---------- */
+body[data-glass="fluid"]::before {
+  display: block !important;
+  content: "";
+  position: fixed;
+  inset: -18%;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(42% 48% at 24% 26%, rgba(var(--amber-rgb), .40), transparent 68%),
+    radial-gradient(38% 44% at 78% 16%, rgba(96, 150, 210, .32), transparent 70%),
+    radial-gradient(56% 58% at 64% 90%, rgba(var(--amber-rgb), .24), transparent 72%),
+    radial-gradient(30% 34% at 8% 82%, rgba(130, 100, 210, .24), transparent 70%);
+  filter: blur(52px) saturate(1.25);
+  animation: fluidDrift 52s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+body[data-glass="fluid"][data-theme="light"]::before {
+  background:
+    radial-gradient(44% 50% at 22% 24%, rgba(var(--amber-rgb), .34), transparent 70%),
+    radial-gradient(40% 46% at 80% 20%, rgba(70, 140, 180, .20), transparent 72%),
+    radial-gradient(60% 60% at 62% 90%, rgba(var(--amber-rgb), .18), transparent 74%);
+  filter: blur(46px) saturate(1.1);
+  opacity: 1;
+}
+
+/* 第二层：错开速度的反向漂移，让雾的边缘一直在变形 */
+body[data-glass="fluid"]::after {
+  content: "";
+  display: block;
+  position: fixed;
+  inset: -12%;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(24% 28% at 70% 64%, rgba(var(--amber-rgb), .12), transparent 70%),
+    radial-gradient(22% 26% at 30% 72%, rgba(140, 180, 210, .09), transparent 70%),
+    radial-gradient(18% 22% at 52% 12%, rgba(var(--amber-rgb), .07), transparent 70%);
+  filter: blur(54px);
+  animation: fluidDrift2 38s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+body[data-glass="fluid"][data-fx="off"]::before,
+body[data-glass="fluid"][data-fx="off"]::after { animation: none; }
+
+@keyframes fluidDrift {
+  0%   { transform: translate3d(-2%, -2%, 0) rotate(-1.5deg) scale(1.06); }
+  50%  { transform: translate3d(1.5%, .5%, 0) rotate(.6deg) scale(1.10); }
+  100% { transform: translate3d(3%, 2%, 0) rotate(1.5deg) scale(1.13); }
+}
+@keyframes fluidDrift2 {
+  0%   { transform: translate3d(2%, 1%, 0) rotate(1deg) scale(1.08); }
+  100% { transform: translate3d(-3%, -2%, 0) rotate(-1.2deg) scale(1.14); }
+}
+
+/* ---------- 左栏 / 右栏：磨砂玻璃 + 内高光 ---------- */
+body[data-glass="fluid"].ark-ui .shell > .sidebar,
+body[data-glass="fluid"].ark-ui .shell > .hud {
+  background: var(--g-panel) !important;
+  -webkit-backdrop-filter: var(--g-blur);
+  backdrop-filter: var(--g-blur);
+  border-color: var(--g-rim) !important;
+  box-shadow: inset 0 1px 0 var(--g-hi), inset 0 0 60px rgba(255, 255, 255, .015), var(--g-drop) !important;
+}
+
+/* ---------- 标题栏：黑玻璃，底下透出一点雾 ---------- */
+body[data-glass="fluid"] .titlebar {
+  background: rgba(7, 7, 9, .60) !important;
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+  backdrop-filter: blur(20px) saturate(1.4);
+  border-bottom: 1px solid rgba(255, 255, 255, .09) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .07);
+}
+
+/* ---------- 中栏：让光雾透上来（原来是一块不透明底色，会把雾全挡住） ---------- */
+body[data-glass="fluid"] .stage { background: rgba(7, 7, 10, .12) !important; }
+body[data-glass="fluid"][data-theme="light"] .stage { background: rgba(252, 251, 247, .50) !important; }
+
+/* ---------- 中栏抬头：细一点的玻璃带 ---------- */
+body[data-glass="fluid"] .stage-head {
+  background: rgba(10, 10, 14, .42) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(1.35);
+  backdrop-filter: blur(18px) saturate(1.35);
+  border-bottom-color: rgba(255, 255, 255, .07) !important;
+}
+
+/* ---------- 输入框：最厚的一块玻璃 ---------- */
+body[data-glass="fluid"].ark-ui .shell .composer {
+  background: linear-gradient(180deg, rgba(26, 26, 34, .62), rgba(13, 13, 18, .56)) !important;
+  -webkit-backdrop-filter: blur(26px) saturate(1.5);
+  backdrop-filter: blur(26px) saturate(1.5);
+  border: 1px solid rgba(255, 255, 255, .10) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .13), inset 0 -1px 0 rgba(0, 0, 0, .25), 0 22px 52px -26px rgba(0, 0, 0, .95) !important;
+}
+body[data-glass="fluid"] .composer textarea { background: transparent; }
+body[data-glass="fluid"] .composer:focus-within {
+  border-color: rgba(255, 255, 255, .20) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16), 0 24px 56px -24px rgba(0, 0, 0, .98),
+              0 0 26px -8px rgba(var(--amber-rgb), .35) !important;
+}
+
+/* ---------- 对话框 / 弹层 ---------- */
+body[data-glass="fluid"] .dialog {
+  background: rgba(16, 16, 22, .76) !important;
+  -webkit-backdrop-filter: blur(30px) saturate(1.45);
+  backdrop-filter: blur(30px) saturate(1.45);
+  border-color: rgba(255, 255, 255, .10) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 36px 90px -30px rgba(0, 0, 0, .95) !important;
+}
+body[data-glass="fluid"] .mdl-pop,
+body[data-glass="fluid"] .zone-pop,
+body[data-glass="fluid"] .op-menu {
+  background: rgba(18, 18, 24, .80) !important;
+  -webkit-backdrop-filter: blur(26px) saturate(1.4);
+  backdrop-filter: blur(26px) saturate(1.4);
+  border-color: rgba(255, 255, 255, .10) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .07), 0 28px 70px -24px rgba(0, 0, 0, .9) !important;
+}
+/* 右键菜单顶上那道橙线是它的身份，别被上面统一的 border-color 冲掉 */
+body[data-glass="fluid"] .op-menu { border-top-color: var(--amber) !important; }
+
+/* ---------- 聊天流：只给半透明底，不开模糊（数量太多） ---------- */
+body[data-glass="fluid"] .tool {
+  background: rgba(22, 22, 28, .46) !important;
+  border-color: rgba(255, 255, 255, .075) !important;
+}
+body[data-glass="fluid"] .tool .t-detail pre,
+body[data-glass="fluid"] .md pre { border-color: rgba(255, 255, 255, .07); }
+body[data-glass="fluid"] .req { background: rgba(22, 22, 28, .50); }
+body[data-glass="fluid"] .sys-log { background: rgba(8, 8, 11, .62); }
+
+/* ---------- 浅色主题：白玻璃 ---------- */
+body[data-glass="fluid"][data-theme="light"].ark-ui .shell > .sidebar,
+body[data-glass="fluid"][data-theme="light"].ark-ui .shell > .hud {
+  background: var(--g-rail) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(1.35);
+  backdrop-filter: blur(22px) saturate(1.35);
+  border-color: var(--g-rail-rim) !important;
+  box-shadow: inset 0 1px 0 var(--g-rail-hi), 0 24px 60px -32px rgba(40, 38, 30, .45) !important;
+}
+body[data-glass="fluid"][data-theme="light"] .stage-head {
+  background: rgba(11, 11, 12, .86) !important;   /* 浅色主题的抬头仍是黑带，只是略透 */
+}
+body[data-glass="fluid"][data-theme="light"].ark-ui .shell .composer {
+  background: linear-gradient(180deg, rgba(255, 254, 251, .72), rgba(252, 251, 247, .64)) !important;
+  border-color: rgba(18, 18, 14, .14) !important;
+  box-shadow: inset 0 1px 0 #fff, 0 20px 48px -28px rgba(40, 38, 30, .40) !important;
+}
+body[data-glass="fluid"][data-theme="light"] .dialog {
+  background: rgba(252, 251, 247, .80) !important;
+  border-color: rgba(18, 18, 14, .14) !important;
+  box-shadow: inset 0 1px 0 #fff, 0 34px 80px -32px rgba(40, 38, 30, .45) !important;
+}
+body[data-glass="fluid"][data-theme="light"] .mdl-pop,
+body[data-glass="fluid"][data-theme="light"] .zone-pop,
+body[data-glass="fluid"][data-theme="light"] .op-menu {
+  background: rgba(252, 251, 247, .86) !important;
+  border-color: rgba(18, 18, 14, .14) !important;
+  box-shadow: inset 0 1px 0 #fff, 0 26px 64px -28px rgba(40, 38, 30, .42) !important;
+}
+body[data-glass="fluid"][data-theme="light"] .op-menu { border-top-color: var(--amber) !important; }
+body[data-glass="fluid"][data-theme="light"] .tool {
+  background: rgba(255, 255, 255, .50) !important;
+  border-color: rgba(18, 18, 14, .10) !important;
+}
+body[data-glass="fluid"][data-theme="light"] .req { background: rgba(255, 255, 255, .55); }
+body[data-glass="fluid"][data-theme="light"] .sys-log { background: rgba(8, 8, 11, .72); }
+
+/* ---------- 滚动条跟着变细变透 ---------- */
+body[data-glass="fluid"] ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .14); border-radius: 4px; }
+body[data-glass="fluid"][data-theme="light"] ::-webkit-scrollbar-thumb { background: rgba(18, 18, 14, .18); }
+
+/* =========================================================
+   3.9.0 全息仪表层
+   ---------------------------------------------------------
+   玻璃面板负责「质感」，这一层负责「它在运行」：底下一张慢慢上升的
+   网格、两栏交界处周期性走一道光、右栏卡片头顶有扫描头、标题栏的
+   刻度和危险条纹在走。全部只动 transform / opacity / background-position，
+   面积都很小（1px 的线、几十像素高的条），不开新的模糊层。
+
+   分级：
+   - full（默认）：全部打开，执行中整体加速
+   - normal：只留静态网格底纹，所有循环动画停掉
+   - off：整层不出现
+   ========================================================= */
+
+/* ---------- 1. 中栏底下的全息网格：30 秒上升一个格距 ----------
+   .shell::before 这条走过一次，被 .stage 自己画的底盖掉了 —— 伪元素虽在
+   文档顺序最前，但 .stage 是 grid 项、会整体绘制在它上面。所以网格做成
+   .stage 里的真实元素（第一个子元素），再把内容抬到它上面。 */
+body[data-glass="fluid"].ark-ui .shell > .stage > .stage-holo {
+  position: absolute;
+  inset: -96px 0 0 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, .075) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, .06) 1px, transparent 1px);
+  background-size: 88px 88px;
+  -webkit-mask-image: radial-gradient(120% 92% at 50% 108%, #000 0%, rgba(0, 0, 0, .62) 44%, transparent 76%);
+  mask-image: radial-gradient(120% 92% at 50% 108%, #000 0%, rgba(0, 0, 0, .62) 44%, transparent 76%);
+  animation: holoGrid 30s linear infinite !important;
+  will-change: transform;
+}
+body[data-glass="fluid"][data-theme="light"].ark-ui .shell > .stage > .stage-holo {
+  background-image:
+    linear-gradient(rgba(28, 26, 20, .085) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(28, 26, 20, .07) 1px, transparent 1px);
+}
+/* 内容抬到网格之上：网格是 z-index 0 的定位元素，静态内容会画在它下面 */
+body[data-glass="fluid"].ark-ui .shell > .stage > .feed,
+body[data-glass="fluid"].ark-ui .shell > .stage > .empty,
+body[data-glass="fluid"].ark-ui .shell > .stage > .composer,
+body[data-glass="fluid"].ark-ui .shell > .stage > .stage-head { position: relative; z-index: 1; }
+@keyframes holoGrid {
+  from { transform: translate3d(0, 0, 0); }
+  to   { transform: translate3d(0, 88px, 0); }
+}
+
+/* ---------- 1b. 整窗扫描光带：24 秒一次，从顶到底 ---------- */
+.holo-sweep {
+  position: fixed;
+  left: 0; right: 0; top: 0;
+  height: 34vh;
+  z-index: 4;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(180deg, transparent, rgba(255, 255, 255, .030) 55%, rgba(var(--amber-rgb), .045) 88%, transparent);
+  display: none;
+}
+body[data-glass="fluid"] .holo-sweep {
+  display: block;
+  animation: holoSweep 24s -6s linear infinite !important;
+  will-change: transform;
+}
+@keyframes holoSweep {
+  0%   { transform: translate3d(0, -40vh, 0); opacity: 0; }
+  6%   { opacity: 1; }
+  86%  { opacity: 1; }
+  100% { transform: translate3d(0, 108vh, 0); opacity: 0; }
+}
+body[data-glass="fluid"].busy .holo-sweep { animation-duration: 9s !important; }
+
+/* ---------- 1c. 光标柔光 + 细准星：只在满配档，移动时才亮，停 0.9 秒淡出 ----------
+   位置只写 transform（合成层），不碰 CSS 变量 —— 3.8.0 之前试过逐帧改
+   :root 上的 --mx/--my，整份文档重算样式，p95 从 16.8ms 涨到 33.4ms。 */
+.holo-cursor {
+  position: fixed;
+  left: 0; top: 0;
+  width: 620px; height: 620px;
+  margin: -310px 0 0 -310px;
+  z-index: 4;
+  pointer-events: none;
+  display: none;
+  opacity: 0;
+  transition: opacity .45s ease;
+  will-change: transform;
+}
+/* 外圈柔光 */
+.holo-cursor::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 50% 50%,
+              rgba(var(--amber-rgb), .16) 0,
+              rgba(var(--amber-rgb), .055) 26%,
+              transparent 62%);
+}
+/* 准星：半径 26px 的断续环 + 四段外向短线，16 秒转一圈 */
+.holo-cursor::after {
+  content: "";
+  position: absolute;
+  left: 50%; top: 50%;
+  width: 52px; height: 52px;
+  margin: -26px 0 0 -26px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 50% 0,    rgba(255, 255, 255, .38) 0 2px, transparent 2.5px),
+    radial-gradient(circle at 50% 100%, rgba(255, 255, 255, .38) 0 2px, transparent 2.5px),
+    radial-gradient(circle at 0 50%,    rgba(255, 255, 255, .38) 0 2px, transparent 2.5px),
+    radial-gradient(circle at 100% 50%, rgba(255, 255, 255, .38) 0 2px, transparent 2.5px);
+  border: 1px solid rgba(var(--amber-rgb), .30);
+  animation: holoSpin 16s linear infinite !important;
+  will-change: transform;
+}
+body[data-glass="fluid"][data-fx="full"] .holo-cursor { display: block; }
+body[data-glass="fluid"][data-fx="full"] .holo-cursor.on { opacity: 1; }
+body[data-glass="fluid"][data-fx="full"][data-theme="light"] .holo-cursor::before {
+  background: radial-gradient(circle at 50% 50%,
+              rgba(var(--amber-rgb), .22) 0,
+              rgba(var(--amber-rgb), .07) 26%,
+              transparent 62%);
+}
+body[data-glass="fluid"][data-fx="full"][data-theme="light"] .holo-cursor::after {
+  background:
+    radial-gradient(circle at 50% 0,    rgba(40, 36, 24, .42) 0 2px, transparent 2.5px),
+    radial-gradient(circle at 50% 100%, rgba(40, 36, 24, .42) 0 2px, transparent 2.5px),
+    radial-gradient(circle at 0 50%,    rgba(40, 36, 24, .42) 0 2px, transparent 2.5px),
+    radial-gradient(circle at 100% 50%, rgba(40, 36, 24, .42) 0 2px, transparent 2.5px);
+  border-color: rgba(var(--amber-rgb), .45);
+}
+@keyframes holoSpin {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+
+/* ---------- 1d. 右栏雷达：每 3.2 秒从中心荡开一圈 ---------- */
+body[data-glass="fluid"][data-fx="full"] .shell .br-radar { position: relative; }
+body[data-glass="fluid"][data-fx="full"] .shell .br-radar::after {
+  content: "";
+  position: absolute;
+  left: 0; top: 50%;
+  width: 58px; height: 58px;
+  margin-top: -29px;
+  border: 1px solid rgba(var(--amber-rgb), .55);
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: 0;
+  animation: radarPing 3.2s ease-out infinite !important;
+  will-change: transform, opacity;
+}
+@keyframes radarPing {
+  0%   { transform: scale(.35); opacity: 0; }
+  12%  { opacity: .65; }
+  70%  { opacity: .18; }
+  100% { transform: scale(1.35); opacity: 0; }
+}
+body[data-glass="fluid"][data-fx="normal"] .shell .br-radar::after,
+body[data-glass="fluid"][data-fx="off"] .shell .br-radar::after { display: none !important; }
+body[data-glass="fluid"].busy .shell .br-radar::after { animation-duration: 1.6s !important; }
+
+/* ---------- 2. 两栏交界处的巡光：9 秒 / 11 秒一道，错开相位 ---------- */
+body[data-glass="fluid"].ark-ui .shell > .sidebar { position: relative; }
+body[data-glass="fluid"].ark-ui .shell > .sidebar::after {
+  content: "";
+  position: absolute;
+  top: 0; right: -1px;
+  width: 1px; height: 150px;
+  z-index: 2;
+  pointer-events: none;
+  background: linear-gradient(180deg, transparent, rgba(var(--amber-rgb), .85) 40%, rgba(var(--amber-rgb), .95) 55%, transparent);
+  opacity: 0;
+  animation: seamTravel 9s linear infinite !important;
+  will-change: transform;
+}
+body[data-glass="fluid"].ark-ui .shell > .hud { position: relative; }
+body[data-glass="fluid"].ark-ui .shell > .hud::after {
+  content: "";
+  position: absolute;
+  top: 0; left: -1px;
+  width: 1px; height: 150px;
+  z-index: 2;
+  pointer-events: none;
+  background: linear-gradient(180deg, transparent, rgba(var(--amber-rgb), .75) 40%, rgba(var(--amber-rgb), .85) 55%, transparent);
+  opacity: 0;
+  animation: seamTravel 11s -4.5s linear infinite !important;
+  will-change: transform;
+}
+@keyframes seamTravel {
+  0%   { transform: translate3d(0, -160px, 0); opacity: 0; }
+  3%   { opacity: 1; }
+  92%  { opacity: 1; }
+  100% { transform: translate3d(0, 100vh, 0); opacity: 0; }
+}
+
+/* ---------- 3. 右栏卡片：一条细扫描线在卡内每 6 秒走一趟 ----------
+   4.2.1：扫描线从 background-position 改成一条真正的细条 + transform。
+   改 background-position 每帧都要把整张卡片重画一遍（五张卡 = 每帧五次大尺寸重绘），
+   而这条线是 1px 高、只占卡片宽度 40%，交给合成器平移几乎免费。 */
+body[data-glass="fluid"].ark-ui .shell .hud-card { position: relative; }
+body[data-glass="fluid"].ark-ui .shell .hud-card > .hc-scan {
+  content: "";
+  position: absolute; top: 0; left: 0;
+  width: 40%; height: 1px;
+  pointer-events: none; z-index: 1;
+  background: linear-gradient(90deg, transparent 0%, rgba(var(--amber-rgb), .55) 50%, transparent 100%);
+  will-change: transform;
+  animation: cardScan 6s -1.2s linear infinite !important;
+}
+body[data-glass="fluid"].ark-ui .shell .hud-card:nth-child(2) > .hc-scan { animation-delay: -2.4s !important; }
+body[data-glass="fluid"].ark-ui .shell .hud-card:nth-child(3) > .hc-scan { animation-delay: -3.6s !important; }
+body[data-glass="fluid"].ark-ui .shell .hud-card:nth-child(4) > .hc-scan { animation-delay: -4.8s !important; }
+body[data-glass="fluid"].ark-ui .shell .hud-card:nth-child(n+5) > .hc-scan { animation-delay: -5.7s !important; }
+@keyframes cardScan {
+  from { transform: translate3d(-125%, 0, 0); }
+  to   { transform: translate3d(375%, 0, 0); }
+}
+
+/* ---------- 4. 中栏抬头：一道光横着慢慢扫过去 ----------
+   4.2.1：同样从 background-position 换成一条 34% 宽的光带 + transform */
+body[data-glass="fluid"].ark-ui .shell .stage-head::before {
+  content: "";
+  position: absolute;
+  top: 0; bottom: 0; left: 0;
+  width: 34%;
+  z-index: 0;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, .07) 42%,
+              rgba(var(--amber-rgb), .16) 50%, rgba(255, 255, 255, .07) 58%, transparent 100%);
+  will-change: transform;
+  animation: headSweep 13s linear infinite !important;
+}
+body[data-glass="fluid"][data-theme="light"] .shell .stage-head::before {
+  background-image: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, .30) 42%,
+                    rgba(var(--amber-rgb), .22) 50%, rgba(255, 255, 255, .30) 58%, transparent 100%);
+}
+@keyframes headSweep {
+  from { transform: translate3d(-118%, 0, 0); }
+  to   { transform: translate3d(412%, 0, 0); }
+}
+
+/* ---------- 5. 标题栏：危险条纹在走、刻度在跳 ---------- */
+body[data-glass="fluid"].ark-ui .titlebar .tb-hazard {
+  animation: hazardRun 9s linear infinite !important;
+}
+body[data-glass="fluid"].ark-ui .titlebar .tb-bar {
+  animation: meterRun 4.2s steps(4, end) infinite !important;
+}
+@keyframes hazardRun { from { background-position: 0 0; } to { background-position: 22px 0; } }
+@keyframes meterRun  { from { background-position: 0 0; } to { background-position: 19px 0; } }
+
+/* ---------- 6. 执行中：整层一起加速 ---------- */
+body[data-glass="fluid"].busy.ark-ui .shell > .stage > .stage-holo { animation-duration: 8s !important; }
+body[data-glass="fluid"].busy.ark-ui .shell > .sidebar::after { animation-duration: 2.4s !important; }
+body[data-glass="fluid"].busy.ark-ui .shell > .hud::after { animation-duration: 3.1s !important; }
+body[data-glass="fluid"].busy.ark-ui .shell .hud-card { animation-duration: 2.6s !important; }
+body[data-glass="fluid"].busy.ark-ui .shell .stage-head::before { animation-duration: 3.6s !important; }
+body[data-glass="fluid"].busy.ark-ui .titlebar .tb-hazard { animation-duration: 2.2s !important; }
+
+/* ---------- 7. 标准档：网格留成静态底纹，其余全部停住 ---------- */
+body[data-glass="fluid"][data-fx="normal"].ark-ui .shell > .stage > .stage-holo { animation: none !important; }
+body[data-glass="fluid"][data-fx="normal"] .holo-sweep { display: none !important; }
+body[data-glass="fluid"][data-fx="normal"] .shell > .sidebar::after,
+body[data-glass="fluid"][data-fx="normal"] .shell > .hud::after { display: none !important; }
+body[data-glass="fluid"][data-fx="normal"].ark-ui .shell .hud-card > .hc-scan { animation: none !important; opacity: 0; }
+body[data-glass="fluid"][data-fx="normal"].ark-ui .shell .stage-head::before { animation: none !important; opacity: 0; }
+body[data-glass="fluid"][data-fx="normal"].ark-ui .titlebar .tb-hazard,
+body[data-glass="fluid"][data-fx="normal"].ark-ui .titlebar .tb-bar { animation: none !important; }
+
+/* ---------- 8. 关闭档：整层不出现 ---------- */
+body[data-glass="fluid"][data-fx="off"].ark-ui .shell > .stage > .stage-holo,
+body[data-glass="fluid"][data-fx="off"] .holo-sweep,
+body[data-glass="fluid"][data-fx="off"] .shell > .sidebar::after,
+body[data-glass="fluid"][data-fx="off"] .shell > .hud::after,
+body[data-glass="fluid"][data-fx="off"].ark-ui .shell .stage-head::before { display: none !important; }
+body[data-glass="fluid"][data-fx="off"].ark-ui .shell .hud-card > .hc-scan {
+  display: none !important;
+}
+body[data-glass="fluid"][data-fx="off"].ark-ui .titlebar .tb-hazard,
+body[data-glass="fluid"][data-fx="off"].ark-ui .titlebar .tb-bar { animation: none !important; }

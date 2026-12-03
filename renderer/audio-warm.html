@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="UTF-8"><title>audio warm</title></head>
+<body>
+<!-- 只做一件事：把 Chromium 的音频服务进程提前拉起来。
+     主窗口建 AudioContext 的 150~200ms 冷启动开销就摊到这里，
+     不会卡在开机画面的第一帧上。这个窗口不可见、静音，30 秒后自动销毁。 -->
+<script>
+  try { window.__ctx = new AudioContext(); } catch (e) { /* 没有声卡时忽略 */ }
+</script>
+</body>
+</html>
