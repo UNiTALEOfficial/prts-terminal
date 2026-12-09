@@ -14189,7 +14189,14 @@ var LGSN = (() => {
     );
     if (host.dataset.glassReady !== undefined) return null;
     ensureCss();
-    host.style.position = host.style.position || 'relative';
+    // 玻璃画布是 absolute，宿主得是「定位元素」才压得住它。但 .mdl-pop / .zone-pop /
+    // .op-menu 本来就是 position: fixed —— 写死 relative 会覆盖掉它们，整块掉进
+    // 文档流、跑到页面最下面。只在宿主还是 static 时才补 relative。
+    let posSet = false;
+    if (getComputedStyle(host).position === 'static') {
+      host.style.position = 'relative';
+      posSet = true;
+    }
     host.style.isolation = 'isolate';
 
     const canvas = document.createElement('canvas');
@@ -14312,7 +14319,7 @@ var LGSN = (() => {
       e.wake();
     });
     ro.observe(host);
-    const rec = { host, view, canvas, ro };
+    const rec = { host, view, canvas, ro, posSet };
     views.add(rec);
     return rec;
   }
@@ -14327,6 +14334,8 @@ var LGSN = (() => {
       // 否则切回流体/平面后输入框的直角会露在外面。
       rec.host.style.removeProperty('overflow');
       rec.host.style.removeProperty('isolation');
+      // relative 是这里补的才摘掉；弹层自己的 fixed 不能动
+      if (rec.posSet) rec.host.style.removeProperty('position');
     }
     views.clear();
   }

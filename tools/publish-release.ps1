@@ -1,4 +1,4 @@
-﻿# 把 dist 里的 NSIS 安装包发到 GitHub Releases（本机跑，不参与「更新 PRTS」的自动同步）
+﻿# 把 dist 里的 NSIS 安装包发到 GitHub Releases。由 tools/update.ps1 在更新完成后调用。
 #
 # 用法：
 #   npm run dist                     # 先构建，产物在 dist\PRTS-Terminal-Setup-<版本>.exe

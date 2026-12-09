@@ -5,7 +5,7 @@ try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
 $Root = if ($RootDir) { $RootDir.TrimEnd('\') } else { (Split-Path -Parent $PSScriptRoot).TrimEnd('\') }
 
 # 更新过程会整段替换 tools 目录，包括正在运行的这份 update.ps1。PowerShell 是
-# 边读边执行的，文件被换掉之后尾部的 GitHub 同步和「重启 PRTS」就读不到了 ——
+# 边读边执行的，文件被换掉之后尾部的「重启 PRTS」就读不到了 ——
 # 表现是更新成功、但后面的步骤一声不响地没了。所以一开始先把自身复制到临时
 # 目录，再从那里跑完整流程（-RootDir 把安装位置带过去）。
 if (-not $RootDir) {
@@ -240,20 +240,40 @@ function StartPrts {
   }
 }
 
-# ---------- GitHub 同步 ----------
-# 博士双击「更新 PRTS」= 更新 + 上传。真正的上传在 tools/github-sync.ps1：
-# 走 GitHub REST API，因为这台机器上 git 自带的 libcurl 连 github.com:443 会
-# 21 秒超时，而本机 SSH key 属于另一个账号、没有仓库写权限。
-# 上传失败不阻断更新 —— 更新是主业，上传是附带的。
+# ---------- GitHub：同步源码 + 发布 Release ----------
+# 全部合并进 update.bat：一次双击 = 装机 + 推源码 + 发 Release。
+# 走 REST API 而不是 git：这台机器上 git 自带的 libcurl 连 github.com:443 会 21 秒
+# 超时，本机 SSH key 又属于另一个账号。两步都是附带的，失败不影响更新本身。
 function Sync-GitHub([string]$Source = '', [string]$Version = '') {
   if (-not $Source) { $Source = $Root }
   if (-not $Version) { $Version = (Ver) }
   $sync = Join-Path $Source 'tools\github-sync.ps1'
-  if (-not (Test-Path -LiteralPath $sync)) { Say '> 没有找到 tools\github-sync.ps1，跳过上传。' 'Yellow'; return }
+  if (-not (Test-Path -LiteralPath $sync)) { return }
+  if (-not (Test-Path -LiteralPath (Join-Path $env:APPDATA 'PRTS Terminal\github-token.dat'))) { return }
+  Line
+  Say '> 同步源码到 GitHub…' 'Cyan'
   try {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $sync -Root $Source -Version $Version
   } catch {
-    Say ('> GitHub 上传失败，更新不受影响：' + $_.Exception.Message) 'Yellow'
+    Say ('> GitHub 同步失败，不影响更新：' + $_.Exception.Message) 'Yellow'
+  }
+}
+function Publish-Release([string]$Version = '') {
+  if (-not $Version) { $Version = (Ver) }
+  $pub = Join-Path $Root 'tools\publish-release.ps1'
+  $exe = Join-Path $Root ('dist\PRTS-Terminal-Setup-' + $Version + '.exe')
+  if (-not (Test-Path -LiteralPath $pub)) { return }
+  if (-not (Test-Path -LiteralPath $exe)) {
+    Say ('> dist 里没有 ' + $Version + ' 的安装包，跳过 Release 发布。') 'Yellow'
+    return
+  }
+  if (-not (Test-Path -LiteralPath (Join-Path $env:APPDATA 'PRTS Terminal\github-token.dat'))) { return }
+  Line
+  Say '> 发布 Release…' 'Cyan'
+  try {
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $pub
+  } catch {
+    Say ('> Release 发布失败，不影响更新：' + $_.Exception.Message) 'Yellow'
   }
 }
 
@@ -316,6 +336,17 @@ if (-not $Zip) {
   if ($pick) { $Zip = $pick.FullName }
 }
 if (-not $Zip -or -not (Test-Path -LiteralPath $Zip)) {
+  # 没有更新包可装：如果本目录已经有当前版本的安装包，就只做「同步 + 发布」。
+  $cur = Ver
+  $exe = Join-Path $Root ('dist\PRTS-Terminal-Setup-' + $cur + '.exe')
+  if (Test-Path -LiteralPath $exe) {
+    Say ('没有可安装的更新包，直接发布当前版本 ' + $cur + '。') 'Yellow'
+    Sync-GitHub -Source $Root -Version $cur
+    Publish-Release -Version $cur
+    Line
+    Say '[ OK ] 发布流程结束。' 'Green'
+    exit 0
+  }
   if (Test-Path -LiteralPath (Join-Path $Root 'node_modules\electron')) { Say '没有找到新的更新包（prts-update-*.zip）。' 'Yellow' } else { Say '没有找到更新包（prts-update-*.zip）。' 'Red' }
   Say '把更新包放进安装文件夹、下载文件夹或桌面，或者直接拖到 update.bat 上，再运行一次。'
   exit 1
@@ -343,8 +374,17 @@ try {
   if ($manifest -and $manifest.notes) { foreach ($n in $manifest.notes) { Say ('    - ' + $n) } }
   Line
 
-  if ($newVer -ne '?' -and (VerNum $newVer) -le (VerNum (Ver)) -and -not $Force) {
-    Say ('这个更新包（' + $newVer + '）不比当前版本（' + (Ver) + '）新。') 'Yellow'
+  # 版本相同：本机不用重装，直接拿更新包里的内容去同步 + 发布
+  if ($newVer -ne '?' -and (VerNum $newVer) -eq (VerNum (Ver)) -and -not $Force) {
+    Say ('已经是 ' + $newVer + '，跳过本机安装，直接同步并发布。') 'Cyan'
+    Sync-GitHub -Source $src -Version $newVer
+    Publish-Release -Version $newVer
+    Line
+    Say '[ OK ] 完成。' 'Green'
+    exit 0
+  }
+  if ($newVer -ne '?' -and (VerNum $newVer) -lt (VerNum (Ver)) -and -not $Force) {
+    Say ('这个更新包（' + $newVer + '）比当前版本（' + (Ver) + '）旧。') 'Yellow'
     $ans = Read-Host '仍然要安装吗？输入 y 确认，直接回车取消'
     if ($ans -notmatch '^[yY]') { Say '已取消。'; exit 0 }
   }
@@ -356,13 +396,6 @@ try {
   }
   $bk = Snapshot ('v' + (Ver))
   Say ('> 已备份当前版本到 ' + $bk)
-
-  # GitHub 同步必须在覆盖安装目录之前做：更新会整段替换 tools 目录，正在运行的
-  # 这份 update.ps1 也在里面，PowerShell 边读边执行，文件被换掉之后尾部的代码
-  # 就读不到了。这里上传的是解压出来的新版本（$src），内容正是这次要装的东西。
-  Line
-  Sync-GitHub -Source $src -Version $newVer
-  Line
 
   $before = DepsHash $Root
   try {
@@ -426,4 +459,9 @@ Say '       出问题可以双击 rollback.bat 回到上一个版本。'
 Line
 MakeShortcuts
 StartPrts
+# 装机完成后接着把源码推上仓库、发 Release（失败不影响已完成的更新）
+Sync-GitHub -Source $Root -Version (Ver)
+Publish-Release -Version (Ver)
+Line
+Say '[ OK ] 全部完成。' 'Green'
 exit 0
