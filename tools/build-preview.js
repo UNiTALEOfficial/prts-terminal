@@ -12,7 +12,7 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');
 const R = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8').replace(/\r\n/g, '\n');
 
-const JS = ['models.js', 'markdown.js', 'mock.js', 'fx.js', 'sound.js', 'hud.js', 'boot.js', 'persist.js', 'app.js'];
+const JS = ['models.js', 'markdown.js', 'mock.js', 'fx.js', 'sound.js', 'hud.js', 'boot.js', 'persist.js', 'engine.js', 'snapshot.js', 'glass.js', 'app.js'];
 
 let html = R('renderer/index.html');
 const logo = fs.readFileSync(path.join(ROOT, 'renderer/assets/logo.png')).toString('base64');

@@ -25,7 +25,7 @@ const DEFAULTS = {
   soundVolume: 70,
   score: 'lifeline',          // 'lifeline' 钢琴 + 弦乐 | 'ambient' 旧版气声
   fx: 'full',                // 'full' 满配（显像管 / 旋转准星 / 扫描线）| 'normal' 标准 | 'off' 关闭
-  glass: 'liquid',           // 界面质感：'liquid' 液态玻璃 | 'fluid' 流体玻璃 | 'solid' 实色制式面板
+  glass: 'fluid',            // 界面质感：'liquid' 液态玻璃（可选） | 'fluid' 流体玻璃 | 'solid' 平面制式
   theme: 'light',           // 'light' 浅色 | 'dark' 深色
   scheme: 'amber',          // 信号色：amber 琥珀 | crimson 赤红 | abyss 青蓝 | mono 素白
   effort: 'auto',            // 推理强度：auto | off | low | medium | high | xhigh | max

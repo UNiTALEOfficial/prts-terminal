@@ -79,7 +79,14 @@
     // 轻量是叠在满配上的一个类：数据里仍算 full，这样所有 :not([data-fx="off"]) 的规则照常，
     // 再由 vessel.css 的 .fx-lite 把持续动画逐条关掉
     b.classList.toggle('fx-lite', state.config.fx === 'lite');
-    b.dataset.glass = ['solid', 'fluid', 'liquid'].includes(state.config.glass) ? state.config.glass : 'liquid';
+    b.dataset.glass = ['solid', 'fluid', 'liquid'].includes(state.config.glass) ? state.config.glass : 'fluid';
+    // 液态玻璃的实心折射：有 WebGL2 就用引擎画（输入框 / 对话框 / 弹层），
+    // 没有或动效关掉时退回 liquid.css 的 CSS 玻璃，界面不会坏。
+    if (window.PRTSGlass) {
+      try {
+        window.PRTSGlass.sync(b.dataset.glass === 'liquid' && b.dataset.fx !== 'off' && !b.classList.contains('fx-lite'));
+      } catch (e) {}
+    }
   }
 
   // 光标柔光：移动时跟着走，停下 0.9 秒淡出。
@@ -1698,7 +1705,7 @@
     f.elements.fx.value = ['off', 'normal', 'lite'].includes(c.fx) ? c.fx : 'full';
     f.elements.theme.value = c.theme === 'dark' ? 'dark' : 'light';
     f.elements.scheme.value = ['crimson', 'abyss', 'mono'].includes(c.scheme) ? c.scheme : 'amber';
-    f.elements.glass.value = ['solid', 'fluid', 'liquid'].includes(c.glass) ? c.glass : 'liquid';
+    f.elements.glass.value = ['solid', 'fluid', 'liquid'].includes(c.glass) ? c.glass : 'fluid';
     f.elements.closeAction.value = ['tray', 'quit'].includes(c.closeAction) ? c.closeAction : 'ask';
     f.elements.backgroundRun.checked = c.backgroundRun !== false;
     f.elements.bootSound.checked = c.bootSound !== false;
