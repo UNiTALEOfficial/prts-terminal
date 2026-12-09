@@ -241,6 +241,10 @@ tools/             update.ps1（更新器）、github-sync.ps1（自动同步）
 | 觉得界面太花 / 电脑卡 | 设置 → 人格与外观 → 界面质感切成「制式」，去掉玻璃和背景光雾；再把界面动效调成「标准」或「关闭」。 |
 | 更新时提示「没有找到 GitHub 令牌」 | 只影响源码上传，不影响更新。按[源码自动同步](#源码自动同步)跑一次 `tools\set-github-token.ps1`。 |
 
+## 🫧 关于液态玻璃
+
+「液态玻璃」质感的折射 / 色散 / 边缘高光由 [bilalgursen/liquid-glass](https://github.com/bilalgursen/liquid-glass)（MIT License，© 2026 Bilal Abdullah Gürşen）的 WebGL 引擎实现。引擎与 DOM 快照代码以原样打包在 `renderer/engine.js`、`renderer/snapshot.js`，适配层是 `renderer/glass.js`，许可证全文见 `renderer/glass-LICENSE.txt`。
+
 ## 🔒 数据存放位置
 
 设置和作战记录保存在 `%APPDATA%\PRTS Terminal\`（`prts-config.json`、`operations\`、`memory\`）。Claude Code 自身的会话转录在 `%USERPROFILE%\.claude\projects\`。GitHub 令牌加密后存在 `%APPDATA%\PRTS Terminal\github-token.dat`。

@@ -5,62 +5,8 @@
   "description": "PRTS 风格的 Claude Agent 桌面客户端（基于 Claude Agent SDK）",
   "main": "src/main.js",
   "private": true,
-  "scripts": {
-    "start": "electron .",
-    "dist": "electron-builder --win"
-  },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "latest"
-  },
-  "devDependencies": {
-    "electron": "^38.0.0",
-    "electron-builder": "^25.1.8"
-  },
-  "build": {
-    "appId": "io.github.unitaleofficial.prts-terminal",
-    "productName": "PRTS Terminal",
-    "copyright": "UNiTALEOfficial",
-    "directories": {
-      "output": "dist"
-    },
-    "files": [
-      "src/**",
-      "renderer/**",
-      "prts.ico",
-      "package.json"
-    ],
-    "asarUnpack": [
-      "node_modules/@anthropic-ai/**"
-    ],
-    "compression": "maximum",
-    "npmRebuild": false,
-    "electronLanguages": [
-      "zh-CN",
-      "en-US"
-    ],
-    "win": {
-      "target": [
-        {
-          "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        }
-      ],
-      "icon": "prts.ico",
-      "artifactName": "PRTS-Terminal-Setup-${version}.exe"
-    },
-    "nsis": {
-      "oneClick": false,
-      "perMachine": false,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true,
-      "shortcutName": "PRTS Terminal",
-      "installerIcon": "prts.ico",
-      "uninstallerIcon": "prts.ico",
-      "deleteAppDataOnUninstall": false
-    }
   },
   "author": "UNiTALEOfficial"
 }
