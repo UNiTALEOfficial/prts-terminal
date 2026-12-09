@@ -154,6 +154,17 @@ body[data-glass="liquid"].ark-ui .shell > .hud { border-left: 1px solid var(--lg
 body[data-glass="liquid"].ark-ui .shell > .sidebar::before,
 body[data-glass="liquid"].ark-ui .shell > .hud::before { opacity: .35; }
 
+/* 浅色 + 液态：左栏原来是一块奶白玻璃，可 theme.css 给左栏配的是
+   「黑轨白字」那一整套 token（开头「浅色主题：左右两栏变成黑色仪表轨」），
+   结果白字贴在白玻璃上、整栏都读不出来。右栏卡片在浅色液态下本来就是
+   深色玻璃，这里把左栏对齐过去，两边同一套材质、同一套字色。 */
+body[data-glass="liquid"][data-theme="light"].ark-ui .shell > .sidebar {
+  background:
+    linear-gradient(150deg, rgba(255, 255, 255, .09), rgba(255, 255, 255, .02)),
+    rgba(11, 11, 13, .86) !important;
+  border-color: rgba(255, 255, 255, .16) !important;
+}
+
 /* 中栏透明，让极光透上来 */
 body[data-glass="liquid"] .stage { background: rgba(5, 6, 10, .10) !important; }
 body[data-glass="liquid"][data-theme="light"] .stage { background: rgba(252, 251, 247, .34) !important; }
@@ -206,7 +217,7 @@ body[data-glass="liquid"] .composer:focus-within {
 }
 
 /* ---------- 按钮：清透玻璃胶囊 ---------- */
-body[data-glass="liquid"] :is(.btn-new, .btn-model, .btn-zone, .btn-ghost, #attachBtn) {
+body[data-glass="liquid"] :is(.btn-model, .btn-zone, .btn-ghost, #attachBtn) {
   background: linear-gradient(150deg, rgba(255, 255, 255, .20), rgba(255, 255, 255, .045) 42%, rgba(255, 255, 255, .10)) !important;
   -webkit-backdrop-filter: var(--lg-blur-soft) !important;
   backdrop-filter: var(--lg-blur-soft) !important;
@@ -231,6 +242,28 @@ body[data-glass="liquid"] :is(.btn-new, .btn-model, .btn-zone, .btn-ghost, #atta
 body[data-glass="liquid"] :is(.btn-new, .btn-model, .btn-zone, .btn-ghost, #attachBtn):active {
   transform: translateY(1px) scale(.985);
 }
+/* 「新建作战」：实体模式里是纸色牌 + 黑字，液态下改成玻璃片。
+   它单独写一份而不是并进上面那条 :is(...)：那条里带了 #attachBtn，
+   权重被抬到 ID 级，后面任何不带 !important 的同名属性都压不过去。
+   底色下面垫一层深色 —— 极光在深色主题下很亮，只铺白色高光会变成浅灰玻璃，
+   信号色标题和副标题就一起糊了。 */
+body[data-glass="liquid"] .shell > .sidebar .btn-new {
+  background:
+    linear-gradient(150deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, .03) 45%, rgba(255, 255, 255, .08)),
+    rgba(12, 13, 20, .58) !important;
+  -webkit-backdrop-filter: var(--lg-blur-soft) !important;
+  backdrop-filter: var(--lg-blur-soft) !important;
+  border: 1px solid var(--lg-rim) !important;
+  border-radius: 14px !important;
+  box-shadow:
+    inset 0 1px 0 var(--lg-hi),
+    inset 0 -1px 0 rgba(0, 0, 0, .22),
+    0 14px 30px -20px rgba(0, 0, 0, .8) !important;
+  clip-path: none !important;
+  color: var(--head-bg);
+}
+body[data-glass="liquid"] .sidebar .btn-new small { color: rgba(241, 239, 233, .62) !important; }
+body[data-glass="liquid"] .sidebar .btn-new .plus { background: var(--head-bg); color: #14140f; }
 /* 执行 / 中止：有色玻璃（tinted），仍然是玻璃，不是实心块 */
 body[data-glass="liquid"] .btn-exec {
   background:
@@ -308,6 +341,44 @@ body[data-glass="liquid"] .op-item.active {
   border-left-color: var(--amber) !important;
   border-radius: 12px;
 }
+/* 当选行不再是实心信号色，而是一层琥珀玻璃：vessel.css 给琥珀底配的
+   那套黑字（#0b0b0c / rgba(11,11,12,…)）贴在深色玻璃上就没了。
+   这里跟着底色一起换成亮字——赤红 / 深海本来就是这么写的。 */
+body[data-glass="liquid"] .sidebar .op-item.active .t { color: var(--bone); }
+body[data-glass="liquid"] .sidebar .op-item.active .when { color: rgba(241, 239, 233, .60); }
+body[data-glass="liquid"] .sidebar .op-item.active .code { color: var(--amber-ink) !important; }
+body[data-glass="liquid"] .sidebar .op-item.active .more { color: rgba(241, 239, 233, .60); }
+body[data-glass="liquid"] .sidebar .op-item.active::before { color: var(--amber); opacity: .30; }
+body[data-glass="liquid"] .sidebar .op-item.active .zone-tag {
+  color: var(--bone-2);
+  background: rgba(var(--amber-rgb), .12);
+  border-left-color: var(--amber);
+}
+/* 素白的信号色本身横跨亮度两端：深色主题是白、浅色主题是黑。
+   选中行那层琥珀玻璃是拿 --amber-rgb 调的，跟着一起变亮变暗，
+   所以这时的字不能固定用亮色 —— 深色主题的白玻璃上白字会整行糊掉。
+   用 --plate-ink（深色主题深、浅色主题浅）正好跟底色反着走。 */
+body[data-glass="liquid"][data-scheme="mono"] .sidebar .op-item.active .t { color: var(--plate-ink); }
+body[data-glass="liquid"][data-scheme="mono"] .sidebar .op-item.active .when,
+body[data-glass="liquid"][data-scheme="mono"] .sidebar .op-item.active .more {
+  color: var(--plate-ink);
+  opacity: .62;
+}
+body[data-glass="liquid"][data-scheme="mono"] .sidebar .op-item.active .code { color: var(--plate-ink) !important; }
+body[data-glass="liquid"][data-scheme="mono"] .sidebar .op-item.active .zone-tag {
+  color: var(--plate-ink);
+  background: rgba(var(--amber-rgb), .18);
+  opacity: .8;
+}
+
+/* 中舱抬头「待命」状态牌：字体色写死成 #6f6e68，
+   液态下抬头是浅灰玻璃（比实体模式的近黑条亮一大截），灰字压上去只剩 2.6:1。 */
+body[data-glass="liquid"] .stage-head .op-state { color: rgba(241, 239, 233, .66); }
+body[data-glass="liquid"] .stage-head .op-state i { background: currentColor; }
+
+/* 浅色液态的中舱抬头是深色玻璃，可抬头里的遥测标签还是纸面用的深灰（--bone-3），
+   落在深底上读不出来。改成浅灰。 */
+body[data-glass="liquid"][data-theme="light"] :is(.stage-head .sh-t b, .stage-head .sh-load b) { color: rgba(241, 239, 233, .52); }
 
 /* 下拉框 / 表单输入：同样收成小玻璃片，不再是一块实心深色 */
 body[data-glass="liquid"] :is(.perm-select select, .form select, .form input, .form textarea) {
@@ -637,14 +708,11 @@ body[data-glass="liquid"][data-theme="light"] .hud-card {
    这里逐条改成薄玻璃 / 提高对比。
    ========================================================= */
 /* 侧栏段落标题：整条反白牌 → 玻璃上的一条细线（只动侧栏，
-   右栏卡片里的编号牌仍是深色轨上的浅字，不能一起改） */
+   右栏卡片里的编号牌仍是深色轨上的浅字，不能一起改）。
+   左栏在液态下恒为深色玻璃，所以这里只留浅色一种。 */
 body[data-glass="liquid"] .shell > .sidebar .sec-h {
   background: transparent !important;
-  border-bottom: 1px solid rgba(18, 18, 14, .12);
-  color: #4a4942;
-}
-body[data-glass="liquid"][data-theme="dark"] .shell > .sidebar .sec-h {
-  border-bottom-color: rgba(255, 255, 255, .10);
+  border-bottom: 1px solid rgba(255, 255, 255, .10);
   color: rgba(241, 239, 233, .90);
 }
 body[data-glass="liquid"] .shell > .sidebar .sec-h b,

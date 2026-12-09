@@ -988,10 +988,26 @@ body[data-scheme="mono"][data-theme="light"] ::selection { color: var(--plate-in
    深色主题的素白是白信号配黑字，浅色主题的素白是黑信号配白字 */
 body[data-scheme="mono"] .tb-brand,
 body[data-scheme="mono"] .op-code,
+body[data-scheme="mono"] .tb-ticker i,
 body[data-scheme="mono"] .btn-exec { color: #14140f; }
 body[data-scheme="mono"][data-theme="light"] .tb-brand,
 body[data-scheme="mono"][data-theme="light"] .op-code,
+body[data-scheme="mono"][data-theme="light"] .tb-ticker i,
 body[data-scheme="mono"][data-theme="light"] .btn-exec { color: #fbfaf6; }
+
+/* 素白浅色：信号色是黑的，可标题栏、页脚、中舱抬头这三处底色本来就黑，
+   黑信号贴上去等于没写。上方那组只管 .tb-brand / .op-code，这里把
+   「轨道上的读数」一起反白（tb-tele 的 04/88、页脚 SYS/SEC/FREQ 的值、
+   抬头的 CUR 与 LOAD 值都在用 var(--amber)）。 */
+body[data-scheme="mono"][data-theme="light"] :is(.tb-tele u, .vf-kv b, #vfLink, #shCur, .sh-t i, .sh-load i) { color: #f1efe9; }
+
+/* 执行按钮是「信号色底 + 深墨字」。赤红的信号色本身就暗（#d63a2c / #e8473c），
+   深墨压上去只有 2:1 出头；深海浅色（#17899f）同理。这两处换成浅墨。 */
+body[data-scheme="crimson"] .btn-exec { color: #fff6f3; }
+body[data-scheme="abyss"][data-theme="light"] .btn-exec { color: #f2fdff; }
+/* 液态下这颗按钮是半透明色玻璃，深海浅色的那层青被极光提亮成 84,165,178，
+   浅墨又不够了 —— 这一段换回深墨（实体模式仍是浅墨）。 */
+body[data-scheme="abyss"][data-theme="light"][data-glass="liquid"] .btn-exec { color: #04232a; }
 
 /* 切换配色时整窗淡一次，避免颜色「跳」过去 */
 body.ark-ui .stage, body.ark-ui .sidebar, body.ark-ui .hud, body.ark-ui .titlebar {

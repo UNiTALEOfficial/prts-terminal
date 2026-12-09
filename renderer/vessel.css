@@ -599,6 +599,11 @@ body.ark-ui .hud .op-card {
   padding: 12px 10px 12px 12px;
   border-left: 2px solid var(--amber);
   background: rgba(255, 255, 255, .018);
+  /* 卡片底色在这里换成了深色玻璃，theme.css 里「纸底黑字」的反色牌就不成立了：
+     纸指向轨底、墨指向亮字，干员名 / 状态 / 头像才不会糊成一片。
+     （--head-bg 在左右两栏的深色轨里恒为 #f1efe9） */
+  --plate: var(--ink-1);
+  --plate-ink: var(--head-bg);
 }
 body.ark-ui[data-theme="light"] .hud .op-card { background: rgba(18, 18, 14, .035); }
 

@@ -191,6 +191,18 @@ body[data-glass="fluid"][data-theme="light"].ark-ui .shell > .hud {
 body[data-glass="fluid"][data-theme="light"] .stage-head {
   background: rgba(11, 11, 12, .86) !important;   /* 浅色主题的抬头仍是黑带，只是略透 */
 }
+/* 浅色 + 流雾：标题栏原来是 .6 的黑玻璃压在奶白底上，合成出来是中灰（≈96），
+   可栏里的遥测字是给黑带写的浅色（rgba 169…），两下一叠只剩 2.66:1，
+   赤红的红色读数更是只有 1.44:1。深色 / 浅色实体 / 液态的标题栏都是近黑，
+   这里把它压回同一条深色带。 */
+body[data-glass="fluid"][data-theme="light"] .titlebar {
+  background: rgba(9, 9, 11, .88) !important;
+  border-bottom-color: rgba(236, 233, 225, .14) !important;
+}
+/* 抬头是黑带，可抬头里的遥测标签用的是纸面深灰（--bone-3），落在深底上读不出来 */
+body[data-glass="fluid"][data-theme="light"] :is(.stage-head .sh-t b, .stage-head .sh-load b) { color: rgba(241, 239, 233, .52); }
+body[data-glass="fluid"] .stage-head .op-state { color: rgba(241, 239, 233, .66); }
+body[data-glass="fluid"] .stage-head .op-state i { background: currentColor; }
 body[data-glass="fluid"][data-theme="light"].ark-ui .shell .composer {
   background: linear-gradient(180deg, rgba(255, 254, 251, .72), rgba(252, 251, 247, .64)) !important;
   border-color: rgba(18, 18, 14, .14) !important;
