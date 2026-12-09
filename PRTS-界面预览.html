@@ -5739,17 +5739,17 @@ body[data-glass="liquid"] {
 
 body[data-glass="liquid"][data-theme="light"] {
   --lg-fill: linear-gradient(135deg,
-      rgba(255, 255, 255, .92) 0%,
-      rgba(255, 255, 255, .54) 26%,
-      rgba(255, 255, 255, .40) 58%,
-      rgba(255, 255, 255, .66) 100%),
-    rgba(252, 251, 247, .34);
+      rgba(255, 255, 255, .70) 0%,
+      rgba(255, 255, 255, .30) 26%,
+      rgba(255, 255, 255, .20) 58%,
+      rgba(255, 255, 255, .40) 100%),
+    rgba(252, 251, 247, .20);
   --lg-fill-soft: linear-gradient(135deg,
-      rgba(255, 255, 255, .82) 0%,
-      rgba(255, 255, 255, .46) 32%,
-      rgba(255, 255, 255, .36) 62%,
-      rgba(255, 255, 255, .58) 100%),
-    rgba(252, 251, 247, .30);
+      rgba(255, 255, 255, .58) 0%,
+      rgba(255, 255, 255, .24) 32%,
+      rgba(255, 255, 255, .16) 62%,
+      rgba(255, 255, 255, .32) 100%),
+    rgba(252, 251, 247, .16);
   --lg-rim: rgba(255, 255, 255, .95);
   --lg-rim-dim: rgba(18, 18, 14, .14);
   --lg-hi: #fff;
@@ -5976,11 +5976,11 @@ body[data-glass="liquid"] .hud-card {
   border-radius: 16px;
   margin-bottom: 10px;
   overflow: hidden;
-  /* 卡片在 hud 这块玻璃里面，再模糊一层只会把颜色抹平、还多付一次高斯：
-     这里退成一层很薄的提亮，交给外层玻璃透色。 */
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
-  background: linear-gradient(150deg, rgba(255, 255, 255, .075), rgba(255, 255, 255, .015)) !important;
+  /* 外层面板已经透明，卡片自己就是那块玻璃：这里必须真的模糊一次，
+     否则右栏只是「半透明色块」，没有液态玻璃的厚度。 */
+  -webkit-backdrop-filter: var(--lg-blur-soft) !important;
+  backdrop-filter: var(--lg-blur-soft) !important;
+  background: var(--lg-fill-soft) !important;
 }
 body[data-glass="liquid"] .hud-card:last-of-type { border-bottom: 1px solid var(--lg-rim) !important; }
 body[data-glass="liquid"] .hud .op-card {
@@ -6033,7 +6033,6 @@ body[data-glass="liquid"] .sys-log { background: rgba(8, 8, 12, .55); }
    和流体玻璃同一个取舍：浅色主题下左右两栏与中栏抬头本来就是「深色仪表轨 +
    浅字」，玻璃化之后仍然要压在深色一侧，否则浅字落在白玻璃上直接消失。
    中栏与输入框才是奶白玻璃。 */
-body[data-glass="liquid"][data-theme="light"].ark-ui .shell > .sidebar,
 body[data-glass="liquid"][data-theme="light"].ark-ui .shell > .hud {
   background:
     linear-gradient(135deg, rgba(255, 255, 255, .13), rgba(255, 255, 255, .02) 34%, rgba(255, 255, 255, .06) 100%),
@@ -6071,8 +6070,19 @@ body[data-glass="liquid"][data-theme="light"] .req { background: rgba(255, 255, 
 body[data-glass="liquid"][data-theme="light"] .sys-log { background: rgba(8, 8, 11, .68); }
 
 /* ---------- 滚动条 ---------- */
-body[data-glass="liquid"] ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .18); border-radius: 999px; }
-body[data-glass="liquid"][data-theme="light"] ::-webkit-scrollbar-thumb { background: rgba(18, 18, 14, .22); }
+/* deck.css 给滚动条轨道留了一条 1px 左边框当分隔线；旁边紧挨着卡片边框，
+   看上去就是「框外面还有一道框」。液态下轨道整体透明，只留浮着的滑块。 */
+body[data-glass="liquid"].ark-ui ::-webkit-scrollbar-track {
+  background: transparent !important;
+  border-left: 0 !important;
+}
+body[data-glass="liquid"].ark-ui ::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, .18) !important;
+  border-radius: 999px !important;
+}
+body[data-glass="liquid"][data-theme="light"].ark-ui ::-webkit-scrollbar-thumb {
+  background: rgba(18, 18, 14, .22) !important;
+}
 
 /* ---------- 柔光光标：与流体玻璃同一支，液态下开得更亮一点 ---------- */
 body[data-glass="liquid"][data-fx="full"] .holo-cursor { display: block; }
@@ -6239,10 +6249,161 @@ body[data-glass="liquid"] .cmp-head {
   border-radius: 20px 20px 0 0 !important;
 }
 
+/* =========================================================
+   2.0 —— 极光改成真实 canvas，玻璃折得到、也对得齐
+   ---------------------------------------------------------
+   body::before/::after 的渐变是伪元素，玻璃引擎做背景快照时
+   走不到它们，只能画出一片黑底。这里把极光交给 glass.js 画
+   在 #lgAurora 上：页面看到的是它，玻璃采样到的也是它，边缘
+   不会再出现「一块拼上去的方框」。
+   ========================================================= */
+.lg-aurora { display: none; }
+body[data-glass="liquid"] .lg-aurora {
+  display: block;
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 0;
+  pointer-events: none;
+}
+body[data-glass="liquid"]::before,
+body[data-glass="liquid"]::after { display: none !important; content: none !important; animation: none !important; }
+
+/* 极光在玻璃下面，正文层要压住它 */
+body[data-glass="liquid"] .titlebar,
+body[data-glass="liquid"] .shell { position: relative; z-index: 1; }
+
+/* =========================================================
+   2.1 —— 右栏只留一层框
+   ---------------------------------------------------------
+   原来是「hud 面板一层框 + hud-card 一层框 + op-card 再一层」，
+   三层圆角套在一起。现在外层面板完全透明，卡片自己就是玻璃片。
+   ========================================================= */
+body[data-glass="liquid"].ark-ui .shell > .hud {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  padding: 7px;
+}
+body[data-glass="liquid"].ark-ui .shell > .hud::before { opacity: 0 !important; }
+/* 只留一条边框：一像素内阴影会沿着圆角在里面再画一圈线，
+   叠加 1px 边框就成了「框外套框」。厚度交给边框，浮起交给外阴影。 */
+body[data-glass="liquid"] .hud-card {
+  border: 1px solid var(--lg-rim) !important;
+  box-shadow: 0 10px 26px -20px rgba(0, 0, 0, .55) !important;
+}
+body[data-glass="liquid"][data-theme="light"] .hud-card {
+  box-shadow: 0 10px 26px -22px rgba(52, 46, 32, .32) !important;
+}
+body[data-glass="liquid"] .hud-card:last-of-type { border-bottom: 1px solid var(--lg-rim) !important; }
+/* 卡片里面不再套第二层框 */
+body[data-glass="liquid"] .hud .op-card,
+body[data-glass="liquid"] .hud .op-card:hover {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  border-radius: 10px !important;
+}
+
+/* 浅色主题里右栏原本是深色仪表轨（白字）。撤外框时这条权重最高，
+   必须用同样的 [data-theme="light"].ark-ui 前缀压过去。 */
+body[data-glass="liquid"][data-theme="light"].ark-ui .shell > .hud {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+body[data-glass="liquid"][data-theme="light"].ark-ui .shell > .hud { padding: 7px; }
+
+/* 右栏外框撤掉之后，卡片自己承担原来那层深色轨底（浅色主题里是白字） */
+body[data-glass="liquid"][data-theme="light"] .hud-card {
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, .13), rgba(255, 255, 255, .02) 34%, rgba(255, 255, 255, .06) 100%),
+    rgba(10, 10, 14, .86) !important;
+  border-color: rgba(255, 255, 255, .18) !important;
+}
+
+/* =========================================================
+   2.2 —— 补完：把还是「实心块」的几处也换成玻璃
+   ---------------------------------------------------------
+   深色主题下这几处原本是纯色：段落标题的白牌、侧栏底部的
+   黑匣、输入框占位符。液态玻璃要求视线所及都是同一套材质，
+   这里逐条改成薄玻璃 / 提高对比。
+   ========================================================= */
+/* 侧栏段落标题：整条反白牌 → 玻璃上的一条细线（只动侧栏，
+   右栏卡片里的编号牌仍是深色轨上的浅字，不能一起改） */
+body[data-glass="liquid"] .shell > .sidebar .sec-h {
+  background: transparent !important;
+  border-bottom: 1px solid rgba(18, 18, 14, .12);
+  color: #4a4942;
+}
+body[data-glass="liquid"][data-theme="dark"] .shell > .sidebar .sec-h {
+  border-bottom-color: rgba(255, 255, 255, .10);
+  color: rgba(241, 239, 233, .90);
+}
+body[data-glass="liquid"] .shell > .sidebar .sec-h b,
+body[data-glass="liquid"] .shell > .sidebar .sec-h small {
+  background: transparent !important;
+  color: inherit !important;
+}
+
+/* 侧栏底部承台：黑匣 → 与侧栏同材质的玻璃 */
+body[data-glass="liquid"] .sidebar .side-foot {
+  background: transparent !important;
+  border-top-color: var(--lg-rim-dim) !important;
+}
+
+/* 输入框占位符：深色主题里原来的 --bone-3 压在玻璃上偏暗 */
+body[data-glass="liquid"][data-theme="dark"] .composer textarea::placeholder { color: rgba(241, 239, 233, .42); }
+body[data-glass="liquid"][data-theme="dark"] .op-search input::placeholder { color: rgba(241, 239, 233, .40); }
+
+/* 右栏卡片的高光扫光写进底色渐变（hud-card::before/after 是四角 L 型括号，
+   不能占用），斜切面的反光让卡片不像一块平色。 */
+body[data-glass="liquid"] .hud-card {
+  background:
+    linear-gradient(152deg,
+      rgba(255, 255, 255, .17) 0%,
+      rgba(255, 255, 255, .02) 24%,
+      rgba(255, 255, 255, .015) 74%,
+      rgba(255, 255, 255, .07) 100%),
+    rgba(20, 22, 32, .30) !important;
+}
+
+/* =========================================================
+   2.3 —— 浅色液态的两处硬伤
+   ---------------------------------------------------------
+   1) 输入台在浅色下是奶白玻璃，但 textarea 仍在用深色轨道的浅字，
+      打进去的字等于看不见；
+   2) 标题栏被背景虚化成浅色，而栏内遥测用的是浅字（rgba 236,233,225），
+      同样看不见。标题栏在 solid / fluid 里都是深色带，这里保持一致。
+   ========================================================= */
+body[data-glass="liquid"][data-theme="light"] .composer textarea { color: #14140f; }
+body[data-glass="liquid"][data-theme="light"] .composer textarea::placeholder { color: #86847b; }
+body[data-glass="liquid"][data-theme="light"] .titlebar {
+  background: linear-gradient(180deg, #17171b, #0b0b0c) !important;
+  border-bottom-color: rgba(236, 233, 225, .16) !important;
+}
+
+/* 弹层顶条与实体模式一样是 2px（1px 的通用边框把它压细了） */
+body[data-glass="liquid"] .op-menu { border-top-width: 2px !important; }
+/* 抬头里的状态牌补上圆角，跟同一行的 .op-code 一致 */
+body[data-glass="liquid"] .stage-head .op-state { border-radius: 6px !important; }
+/* 区域选择器里的小标签 */
+body[data-glass="liquid"] .zp-cur i { border-radius: 4px !important; }
+
 </style>
 
 </head>
 <body class="booting">
+
+<!-- 液态玻璃的极光底：由 glass.js 直接画在 canvas 上。
+     玻璃要折射的正是这一层，画在 CSS 伪元素里的渐变玻璃引擎取不到，
+     换成真实 canvas 之后既能看到内容，也能和面板做到像素级对齐。 -->
+<canvas id="lgAurora" class="lg-aurora" aria-hidden="true"></canvas>
 
 <!-- ========== 显像管覆盖层 ========== -->
 <div class="crt" aria-hidden="true"><i></i><b></b></div>
@@ -6285,7 +6446,7 @@ body[data-glass="liquid"] .cmp-head {
     </div>
     <div class="boot-strip bot">
       <span class="caution"></span>
-      <span id="bootBuild">Boot sequence  Build 4.2.13</span>
+      <span id="bootBuild">Boot sequence  Build 4.2.14</span>
       <span class="skip">点击任意处跳过</span>
     </div>
   </div>
@@ -6627,7 +6788,7 @@ body[data-glass="liquid"] .cmp-head {
   <span class="vf-grow"></span>
   <span class="vf-tag">PRTS · TERMINAL SERVICE</span>
   <span class="vf-clock" id="vfClock">--:--:--</span>
-  <span class="vf-ver">v4.2.13</span>
+  <span class="vf-ver">v4.2.14</span>
 </footer>
 
 <!-- ========== 权限申请 / 提问 ========== -->
@@ -7052,7 +7213,7 @@ body[data-glass="liquid"] .cmp-head {
     ],
     active: { providerId: 'p1', model: 'claude-sonnet-4-5-20250929' },
     fastModel: '', maxThinkingTokens: 0, contextWindow: 200000, permissionMode: 'default', defaultCwd: 'D:\\Workspace',
-    gitBashPath: '', systemAppend: '你是 PRTS……', bootAnimation: !/noboot/.test(location.search), fx: 'full', score: 'lifeline', theme: /dark/.test(location.search) ? 'dark' : 'light', hasKey: true,
+    gitBashPath: '', systemAppend: '你是 PRTS……', bootAnimation: !/noboot/.test(location.search), fx: 'full', score: 'lifeline', theme: /dark/.test(location.search) ? 'dark' : 'light', glass: (location.search.match(/glass=(solid|fluid|liquid)/) || [])[1] || 'fluid', hasKey: true,
     defaultSystemAppend: '你是 PRTS……'
   };
   const pending = new Map();
@@ -7718,6 +7879,8 @@ body[data-glass="liquid"] .cmp-head {
   }
   /** 振荡器：频率可从 f0 滑到 f1 */
   function tone(o) {
+    o.t = Math.max(o.t || 0, ctx.currentTime + 0.005);
+    
     const t = o.t, dur = o.dur;
     const osc = ctx.createOscillator();
     osc.type = o.type || 'sine';
@@ -7739,6 +7902,7 @@ body[data-glass="liquid"] .cmp-head {
   }
   /** 滤波噪声：type 为滤波器类型，频率可扫 */
   function noise(o) {
+    o.t = Math.max(o.t || 0, ctx.currentTime + 0.005);
     const t = o.t, dur = o.dur;
     const src = ctx.createBufferSource();
     src.buffer = noiseBuf; src.loop = true;
@@ -7775,6 +7939,7 @@ body[data-glass="liquid"] .cmp-head {
   // 起音处补一点锤击噪声。听起来比单纯的正弦/三角波更像真琴。
   const PARTIAL = [1, 0.62, 0.34, 0.20, 0.12, 0.075, 0.045, 0.028];
   function piano(t, name, gain, dest, dur) {
+    t = Math.max(t, ctx.currentTime + 0.005);
     const f0 = hz(name);
     dur = dur || Math.max(1.4, 4.6 - f0 / 320);      // 低音更长，高音更短
     const B = 0.00035;                                // 不谐和度
@@ -7816,6 +7981,7 @@ body[data-glass="liquid"] .cmp-head {
   // ---------- 弦乐 ----------
   // 每个音三层锯齿波 + 慢起音 + 缓慢的音高抖动，过一道低通；起音比琴慢，收得也慢。
   function strings(t, freqs, dur, gain, dest, o) {
+    t = Math.max(t, ctx.currentTime + 0.005);
     o = o || {};
     const atk = Math.min(o.attack == null ? 1.4 : o.attack, dur * 0.45);
     const rel = Math.min(o.release == null ? 1.6 : o.release, dur * 0.45);
@@ -7850,6 +8016,7 @@ body[data-glass="liquid"] .cmp-head {
 
   /** 一声很低的鼓：只在冻结与锁定用 */
   function boom(t, gain, dest) {
+    t = Math.max(t, ctx.currentTime + 0.005);
     const osc = ctx.createOscillator();
     osc.type = 'sine';
     osc.frequency.setValueAtTime(74, t);
@@ -7863,6 +8030,7 @@ body[data-glass="liquid"] .cmp-head {
   }
   /** 反向镲：一串渐强的窄带噪声，停在冻结那一刻 */
   function swell(t, dur, gain, dest) {
+    t = Math.max(t, ctx.currentTime + 0.005);
     const src = ctx.createBufferSource(); src.buffer = noiseBuf;
     const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 0.8;
     f.frequency.setValueAtTime(900, t); f.frequency.linearRampToValueAtTime(5200, t + dur);
@@ -8047,12 +8215,14 @@ body[data-glass="liquid"] .cmp-head {
   const PAD_F  = CH.F;
   const PAD_C  = CH.C;
   function bell(t, f, gain, dest, dec) {
+    t = Math.max(t, ctx.currentTime + 0.005);
     const d = dec || 3;
     [[1, 1], [2.01, 0.26], [3.02, 0.09]].forEach(([m, w]) => {
       tone({ t, f0: f * m, dur: d, gain: gain * w, attack: 0.004, type: 'sine', dest, wet: 0.78 });
     });
   }
   function pad(t, freqs, dur, gain, dest, o) {
+    t = Math.max(t, ctx.currentTime + 0.005);
     o = o || {};
     const atk = Math.min(o.attack == null ? 1.2 : o.attack, dur * 0.45);
     const rel = Math.min(o.release == null ? 1.6 : o.release, dur * 0.45);
@@ -8263,7 +8433,15 @@ body[data-glass="liquid"] .cmp-head {
     setTimeout(() => { try { if (bootBus) gate(); } catch { /* ignore */ } }, 3400);
   }
 
-  window.PRTSSound = { tap, configure, bootStart, bootFreeze, bootBurst, bootGather, bootLock, decodeTicks, bootCut, fadeScore, gate, online, playMusic, fadeMusic, level, test: preview, warm };
+  // 音频只是气氛：任何一次合成失败都不允许把调用方（开机动画、界面）拖死。
+  const safe = (fn) => function () { try { return fn.apply(this, arguments); } catch (e) { /* 静默 */ } };
+  window.PRTSSound = {
+    tap: safe(tap), configure, bootStart: safe(bootStart), bootFreeze: safe(bootFreeze),
+    bootBurst: safe(bootBurst), bootGather: safe(bootGather), bootLock: safe(bootLock),
+    decodeTicks: safe(decodeTicks), bootCut: safe(bootCut), fadeScore: safe(fadeScore),
+    gate: safe(gate), online: safe(online), playMusic: safe(playMusic), fadeMusic: safe(fadeMusic),
+    level, test: preview, warm
+  };
 })();
 
 // PRTS 右栏（HUD）交互：让界面本体能点，而不是另做一层挂件。
@@ -10281,7 +10459,20 @@ body[data-glass="liquid"] .cmp-head {
     };
 
     let lastDrawAt = 0;
-    async function frame(now) {
+    // 兜底：开机动画的每一帧都在这里递归排下一帧。只要 frameBody 里任何一处
+    // 抛异常（曾经是音频调度传入负数时间），整条链就断了、画面永远停在原地。
+    // 包一层 catch，出错也照常排下一帧，宁可丢一帧也不能让开机卡死。
+    function frame(now) {
+      const p = frameBody(now);
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => {
+          if (done) return;
+          if (raf) cancelAnimationFrame(raf);   // 防止在同一帧里排了两条循环
+          raf = requestAnimationFrame(frame);
+        });
+      }
+    }
+    async function frameBody(now) {
       if (done) return;
       const t = freezeAt != null ? freezeAt : now - t0;
       if (freezeAt == null) {
@@ -13708,17 +13899,21 @@ var LGSN = (() => {
   const getDrawDom = () => window.LGSN && window.LGSN.drawDom;
 
   // 挂哪些面。material: clear = 透明玻璃（按主题取黑白罩色）；tinted = 用宿主自己的底色。
-  // 只给大块面挂：38–47px 高的小按钮做透镜时整块都被 bevel 吃掉，会变成一块发灰的板子。
+  // 小按钮（38–47px 高）做透镜时整块都被 bevel 吃掉，会变成一块发灰的板子，所以只给大块面。
+  // 面板类固定 unit=1：引擎的斜面按 unit 缩放，900px 高的侧栏若照 h/120 算，
+  // 光斜面就 300 多像素，整块玻璃会被吃成一圈厚边。
   const TARGETS = [
-    ['#newOp', { material: 'tinted', tint: 0.6 }],
-    ['#sendBtn', { material: 'tinted', tint: 0.6 }],
-    ['#composer', { material: 'clear', tint: 0.42 }],
+    // 只给真正「浮在半空、背后是极光或画面」的面挂引擎：
+    // 对话框、模型搜索、区域选择、右键菜单。输入框 / 侧栏 / 右栏交给
+    // CSS 玻璃（backdrop-filter 直接模糊真实内容，比快照便宜一个数量级）。
     ['.dialog', { material: 'tinted', tint: 0.55 }],
     ['.mdl-pop', { material: 'tinted', tint: 0.55 }],
+    ['.zone-pop', { material: 'tinted', tint: 0.55 }],
     ['.op-menu', { material: 'tinted', tint: 0.55 }],
   ];
 
   const views = new Set();
+  let wantActive = false;
   let mo = null;
   let timer = 0;
   let scanTimer = 0;
@@ -13756,46 +13951,111 @@ var LGSN = (() => {
   }
 
 
-  // 玻璃要折射的「背后」不是 DOM 快照能画出来的东西：极光是 body::before/::after
-  // 上的 CSS 渐变，快照引擎不认识，画出来是一片纯黑。这里按 CSS 里同样的位置、
-  // 颜色、半径，用 canvas 径向渐变重画一遍，再把 DOM 的文字盖上去。
-  function paintBackdrop(back, ox, oy, w, h) {
+  // =========================================================
+  // 极光底：画在一张真实的 canvas 上（#lgAurora）
+  // ---------------------------------------------------------
+  // body::before / ::after 里的渐变是伪元素，玻璃引擎做背景快照时
+  // 根本走不到它们，取到的只有一片黑底 —— 这就是以前「玻璃是块黑板」
+  // 的原因。把极光改成真实 canvas 之后，页面看到的是它，快照采到的
+  // 也是它，玻璃边缘不会再拼出一块对不齐的方块。
+  // =========================================================
+  const AUR = { cv: null, c: null, w: 0, h: 0, t0: performance.now(), last: 0, raf: 0, on: false };
+
+  function aurEl() { return document.getElementById('lgAurora'); }
+
+  function blob(c, x, y, rx, ry, rgb, a) {
+    const r = Math.max(rx, ry);
+    if (!(r > 1)) return;
+    c.save();
+    c.translate(x, y);
+    c.scale(rx / r, ry / r);
+    const g = c.createRadialGradient(0, 0, 0, 0, 0, r);
+    g.addColorStop(0, 'rgba(' + rgb + ',' + a + ')');
+    g.addColorStop(.55, 'rgba(' + rgb + ',' + (a * .42).toFixed(3) + ')');
+    g.addColorStop(1, 'rgba(' + rgb + ',0)');
+    c.fillStyle = g;
+    c.beginPath();
+    c.arc(0, 0, r, 0, Math.PI * 2);
+    c.fill();
+    c.restore();
+  }
+
+  function drawAurora(now) {
+    const cv = aurEl();
+    if (!cv) return;
+    if (!AUR.c) AUR.c = cv.getContext('2d');
+    const c = AUR.c;
+    if (!c) return;
+    const W = Math.max(1, innerWidth), H = Math.max(1, innerHeight);
+    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+    const t = (now - AUR.t0) / 1000;
     const light = document.body.dataset.theme === 'light';
-    const vw = innerWidth, vh = innerHeight;
-    back.save();
-    back.fillStyle = light ? '#e9e4d9' : '#05060a';
-    back.fillRect(0, 0, w, h);
     let amber = '255,181,84';
     try {
       const v = getComputedStyle(document.body).getPropertyValue('--amber-rgb');
       if (v && v.trim()) amber = v.trim();
-    } catch (err) {}
+    } catch (e) {}
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.fillStyle = light ? '#e9e4d9' : '#05060a';
+    c.fillRect(0, 0, W, H);
     const blobs = light
-      ? [[.18, .20, .42, .48, amber, .40], [.84, .18, .38, .44, '96,162,214', .26], [.70, .92, .54, .56, '176,130,224', .18]]
-      : [[.20, .22, .40, .46, amber, .50], [.82, .14, .36, .42, '88,168,235', .50], [.68, .92, .52, .54, '150,96,226', .40], [.08, .84, .30, .36, '224,96,140', .28]];
-    for (const [bx, by, rx, ry, rgb, a] of blobs) {
-      const cx = bx * vw - ox, cy = by * vh - oy;
-      const r = Math.max(rx * vw, ry * vh);
-      if (!r) continue;
-      back.save();
-      back.translate(cx, cy);
-      back.scale((rx * vw) / r, (ry * vh) / r);
-      const g = back.createRadialGradient(0, 0, 0, 0, 0, r);
-      g.addColorStop(0, 'rgba(' + rgb + ',' + a + ')');
-      g.addColorStop(.55, 'rgba(' + rgb + ',' + (a * .42).toFixed(3) + ')');
-      g.addColorStop(1, 'rgba(' + rgb + ',0)');
-      back.fillStyle = g;
-      back.fillRect(-r, -r, r * 2, r * 2);
-      back.restore();
+      ? [[.18, .20, .38, .44, amber, .34], [.84, .16, .30, .34, '96,162,214', .26], [.70, .92, .48, .48, '176,130,224', .20]]
+      : [[.20, .22, .34, .40, amber, .30], [.86, .12, .30, .36, '88,168,235', .30], [.72, .94, .44, .46, '150,96,226', .26], [.02, .88, .26, .30, '224,96,140', .16]];
+    for (let i = 0; i < blobs.length; i++) {
+      const [bx, by, rx, ry, rgb, a] = blobs[i];
+      // 极慢的漂移：几十秒一轮，几乎察觉不到，但玻璃后面的光是活的
+      const dx = Math.sin(t * .13 + i * 1.7) * .02 * W;
+      const dy = Math.cos(t * .11 + i * 2.1) * .02 * H;
+      const k = 1 + Math.sin(t * .07 + i) * .06;
+      blob(c, bx * W + dx, by * H + dy, rx * W * k, ry * H * k, rgb, a);
     }
-    const lin = back.createLinearGradient(ox, oy, ox + vw * .88, oy + vh * .47);
+    const lin = c.createLinearGradient(0, 0, W * .88, H * .47);
     lin.addColorStop(0, 'rgba(' + amber + ',' + (light ? '.05' : '.10') + ')');
     lin.addColorStop(.34, light ? 'rgba(96,150,210,.05)' : 'rgba(96,150,210,.09)');
     lin.addColorStop(.68, light ? 'rgba(150,110,220,.07)' : 'rgba(150,110,220,.13)');
     lin.addColorStop(1, 'rgba(' + amber + ',' + (light ? '.04' : '.07') + ')');
-    back.fillStyle = lin;
+    c.fillStyle = lin;
+    c.fillRect(0, 0, W, H);
+  }
+
+  function aurLoop(ts) {
+    // 动效关掉时只保留一张静态极光，不再逐帧重画
+    if (document.body.dataset.fx === 'off') { AUR.raf = 0; return; }
+    AUR.raf = requestAnimationFrame(aurLoop);
+    if (ts - AUR.last < 70) return;
+    AUR.last = ts;
+    drawAurora(ts);
+  }
+
+  function stopAurora() {
+    AUR.on = false;
+    if (AUR.raf) cancelAnimationFrame(AUR.raf);
+    AUR.raf = 0;
+  }
+
+  function auroraWanted() {
+    return document.body.dataset.glass === 'liquid' && !document.body.classList.contains('booting');
+  }
+
+  function syncAurora() {
+    if (!auroraWanted()) { stopAurora(); return; }
+    // 动效从关到开、或主题切换后画布尺寸变了：重画一帧；没有循环就重新起
+    drawAurora(performance.now());
+    if (!AUR.on) AUR.on = true;
+    if (!AUR.raf) AUR.raf = requestAnimationFrame(aurLoop);
+  }
+
+  // 玻璃背后就是极光：直接从 #lgAurora 截一块贴到背景画布上。
+  // 坐标都是 CSS 像素，极光画布本身就是 1:1 的窗口尺寸。
+  function paintScene(back, ox, oy, w, h) {
+    const light = document.body.dataset.theme === 'light';
+    back.fillStyle = light ? '#e9e4d9' : '#05060a';
     back.fillRect(0, 0, w, h);
-    back.restore();
+    const au = aurEl();
+    if (au && au.width > 1) {
+      try { back.drawImage(au, ox, oy, w, h, 0, 0, w, h); } catch (e) {}
+    }
+    return true;
   }
 
   // 往上取「实际看得见的底色」：半透明祖先要一层层压到不透明为止，否则深色主题里
@@ -13823,7 +14083,7 @@ var LGSN = (() => {
     const e = getEngine();
     if (!e || !getDrawDom()) return null;
     const o = Object.assign(
-      { tint: 0.35, refract: 44, dispersion: 0.12, material: 'tinted', overflow: true },
+      { tint: 0.35, refract: 44, dispersion: 0.12, material: 'tinted', overflow: true, pad: 7, unit: 0, color: null },
       opts || {}
     );
     if (host.dataset.glassReady !== undefined) return null;
@@ -13880,13 +14140,13 @@ var LGSN = (() => {
           readOwn();
         }
         if (w < 2 || h < 2) return null;
-        // 画布比宿主大一圈是为了给透镜的斜面留位置，但多出来的这一圈是我们自己
-        // 画的背景，和真实背景（极光 + 网格）有细微色差，边缘会露出一个方框。
-        // 留 6~8px 够斜面用，肉眼看不出接缝。
-        padX = 7;
-        padTop = 7;
-        padBottom = 10;
-        const unit = Math.max(1, h) / 120;
+        // 画布比宿主大一圈是为了给透镜的斜面留位置。滚动容器（侧栏 / 卡片）
+        // 不能改成 visible，否则内容越界、滚动条乱跳；它们用自己的 pad=0，
+        // 画布正好贴合宿主，斜面在内部收边。
+        padX = o.pad;
+        padTop = o.pad;
+        padBottom = o.pad;
+        const unit = o.unit || Math.max(1, h) / 120;
         const r = host.getBoundingClientRect();
         return {
           left: -padX - host.clientLeft,
@@ -13905,7 +14165,9 @@ var LGSN = (() => {
           shadowSoftness: 20.4,
           shadowOffset: 11,
           strength: 1,
-          color: o.material === 'tinted' ? ownColor : tintColor,
+          // 侧栏 / 右栏在浅色主题里本来就是深色仪表轨：玻璃要保住深底，
+          // 否则白字落在浅色极光上直接看不见。显式给一个深色，不靠读宿主。
+          color: o.material === 'tinted' ? (o.color || ownColor) : tintColor,
           border: o.material === 'tinted' && ownBorder ? [ownBorder, ownBorder] : undefined,
           borderAlpha: ownBorder ? 1 : undefined,
           borderWidth: ownBorderWidth || undefined,
@@ -13918,10 +14180,10 @@ var LGSN = (() => {
               const rr = host.getBoundingClientRect();
               const ox = rr.left - padX, oy = rr.top - padTop;
               const bw = w + 2 * padX, bh = h + padTop + padBottom;
-              // 只画背景：DOM 快照画不出 CSS 渐变（极光），会把整块玻璃涂成黑色。
-              // 玻璃后面真正该看到的就是极光/底色，文字与控件都是宿主自己的 DOM，
-              // 会盖在 canvas 上面，所以这里不需要快照。
-              paintBackdrop(back, ox, oy, bw, bh);
+              // 从共用场景里截一块：极光 + 玻璃后面真实的文字与控件，
+              // 引擎再对它做折射与磨砂。宿主自己的 DOM 会盖在 canvas 上，
+              // 快照时按 data-glass-ready 跳过了，所以不会重影。
+              paintScene(back, ox, oy, bw, bh);
               return true;
             },
             refract: o.refract,
@@ -13960,6 +14222,10 @@ var LGSN = (() => {
       try { rec.ro.disconnect(); } catch (e) {}
       rec.canvas.remove();
       delete rec.host.dataset.glassReady;
+      // 挂玻璃时为了透镜出边把 overflow 改成 visible，摘掉时要还原，
+      // 否则切回流体/平面后输入框的直角会露在外面。
+      rec.host.style.removeProperty('overflow');
+      rec.host.style.removeProperty('isolation');
     }
     views.clear();
   }
@@ -13993,6 +14259,10 @@ var LGSN = (() => {
 
   function activate() {
     if (!window.LG || !window.LGSN) return false;
+    // 启动序列期间先不挂：满屏动画加整页快照会把开机画面拖死。
+    // 等 body 去掉 booting（watchBody 里盯着 class）再真正开。
+    if (document.body.classList.contains('booting')) { wantActive = true; return false; }
+    wantActive = false;
     active = true;
     ensureCss();
     scan();
@@ -14030,8 +14300,29 @@ var LGSN = (() => {
 
   function sync(on) {
     if (on) activate();
-    else deactivate();
+    else { wantActive = false; deactivate(); }
   }
+
+  // 质感 / 主题 / 动效一换，极光底要跟着重来。这一层与引擎无关：
+  // 没有 WebGL2 时页面照样要有极光，只是玻璃退回 CSS 实现。
+  function watchBody() {
+    syncAurora();
+    try {
+      new MutationObserver(() => {
+        syncAurora();
+        // 开机结束：正片的玻璃这时才挂；开机期间积压的场景也重拍一次
+        if (!document.body.classList.contains('booting')) {
+                if (wantActive && !active) activate();
+        }
+      }).observe(document.body, {
+        attributes: true,
+        attributeFilter: ['data-glass', 'data-theme', 'data-fx', 'class'],
+      });
+    } catch (e) {}
+    addEventListener('resize', () => { if (auroraWanted()) syncAurora(); });
+  }
+  if (document.readyState === 'loading') addEventListener('DOMContentLoaded', watchBody, { once: true });
+  else watchBody();
 
   window.PRTSGlass = { attach, activate, deactivate, sync, refresh: poke, get active() { return active; } };
 })();

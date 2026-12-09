@@ -8,17 +8,21 @@
   const getDrawDom = () => window.LGSN && window.LGSN.drawDom;
 
   // 挂哪些面。material: clear = 透明玻璃（按主题取黑白罩色）；tinted = 用宿主自己的底色。
-  // 只给大块面挂：38–47px 高的小按钮做透镜时整块都被 bevel 吃掉，会变成一块发灰的板子。
+  // 小按钮（38–47px 高）做透镜时整块都被 bevel 吃掉，会变成一块发灰的板子，所以只给大块面。
+  // 面板类固定 unit=1：引擎的斜面按 unit 缩放，900px 高的侧栏若照 h/120 算，
+  // 光斜面就 300 多像素，整块玻璃会被吃成一圈厚边。
   const TARGETS = [
-    ['#newOp', { material: 'tinted', tint: 0.6 }],
-    ['#sendBtn', { material: 'tinted', tint: 0.6 }],
-    ['#composer', { material: 'clear', tint: 0.42 }],
+    // 只给真正「浮在半空、背后是极光或画面」的面挂引擎：
+    // 对话框、模型搜索、区域选择、右键菜单。输入框 / 侧栏 / 右栏交给
+    // CSS 玻璃（backdrop-filter 直接模糊真实内容，比快照便宜一个数量级）。
     ['.dialog', { material: 'tinted', tint: 0.55 }],
     ['.mdl-pop', { material: 'tinted', tint: 0.55 }],
+    ['.zone-pop', { material: 'tinted', tint: 0.55 }],
     ['.op-menu', { material: 'tinted', tint: 0.55 }],
   ];
 
   const views = new Set();
+  let wantActive = false;
   let mo = null;
   let timer = 0;
   let scanTimer = 0;
@@ -56,46 +60,111 @@
   }
 
 
-  // 玻璃要折射的「背后」不是 DOM 快照能画出来的东西：极光是 body::before/::after
-  // 上的 CSS 渐变，快照引擎不认识，画出来是一片纯黑。这里按 CSS 里同样的位置、
-  // 颜色、半径，用 canvas 径向渐变重画一遍，再把 DOM 的文字盖上去。
-  function paintBackdrop(back, ox, oy, w, h) {
+  // =========================================================
+  // 极光底：画在一张真实的 canvas 上（#lgAurora）
+  // ---------------------------------------------------------
+  // body::before / ::after 里的渐变是伪元素，玻璃引擎做背景快照时
+  // 根本走不到它们，取到的只有一片黑底 —— 这就是以前「玻璃是块黑板」
+  // 的原因。把极光改成真实 canvas 之后，页面看到的是它，快照采到的
+  // 也是它，玻璃边缘不会再拼出一块对不齐的方块。
+  // =========================================================
+  const AUR = { cv: null, c: null, w: 0, h: 0, t0: performance.now(), last: 0, raf: 0, on: false };
+
+  function aurEl() { return document.getElementById('lgAurora'); }
+
+  function blob(c, x, y, rx, ry, rgb, a) {
+    const r = Math.max(rx, ry);
+    if (!(r > 1)) return;
+    c.save();
+    c.translate(x, y);
+    c.scale(rx / r, ry / r);
+    const g = c.createRadialGradient(0, 0, 0, 0, 0, r);
+    g.addColorStop(0, 'rgba(' + rgb + ',' + a + ')');
+    g.addColorStop(.55, 'rgba(' + rgb + ',' + (a * .42).toFixed(3) + ')');
+    g.addColorStop(1, 'rgba(' + rgb + ',0)');
+    c.fillStyle = g;
+    c.beginPath();
+    c.arc(0, 0, r, 0, Math.PI * 2);
+    c.fill();
+    c.restore();
+  }
+
+  function drawAurora(now) {
+    const cv = aurEl();
+    if (!cv) return;
+    if (!AUR.c) AUR.c = cv.getContext('2d');
+    const c = AUR.c;
+    if (!c) return;
+    const W = Math.max(1, innerWidth), H = Math.max(1, innerHeight);
+    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+    const t = (now - AUR.t0) / 1000;
     const light = document.body.dataset.theme === 'light';
-    const vw = innerWidth, vh = innerHeight;
-    back.save();
-    back.fillStyle = light ? '#e9e4d9' : '#05060a';
-    back.fillRect(0, 0, w, h);
     let amber = '255,181,84';
     try {
       const v = getComputedStyle(document.body).getPropertyValue('--amber-rgb');
       if (v && v.trim()) amber = v.trim();
-    } catch (err) {}
+    } catch (e) {}
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.fillStyle = light ? '#e9e4d9' : '#05060a';
+    c.fillRect(0, 0, W, H);
     const blobs = light
-      ? [[.18, .20, .42, .48, amber, .40], [.84, .18, .38, .44, '96,162,214', .26], [.70, .92, .54, .56, '176,130,224', .18]]
-      : [[.20, .22, .40, .46, amber, .50], [.82, .14, .36, .42, '88,168,235', .50], [.68, .92, .52, .54, '150,96,226', .40], [.08, .84, .30, .36, '224,96,140', .28]];
-    for (const [bx, by, rx, ry, rgb, a] of blobs) {
-      const cx = bx * vw - ox, cy = by * vh - oy;
-      const r = Math.max(rx * vw, ry * vh);
-      if (!r) continue;
-      back.save();
-      back.translate(cx, cy);
-      back.scale((rx * vw) / r, (ry * vh) / r);
-      const g = back.createRadialGradient(0, 0, 0, 0, 0, r);
-      g.addColorStop(0, 'rgba(' + rgb + ',' + a + ')');
-      g.addColorStop(.55, 'rgba(' + rgb + ',' + (a * .42).toFixed(3) + ')');
-      g.addColorStop(1, 'rgba(' + rgb + ',0)');
-      back.fillStyle = g;
-      back.fillRect(-r, -r, r * 2, r * 2);
-      back.restore();
+      ? [[.18, .20, .38, .44, amber, .34], [.84, .16, .30, .34, '96,162,214', .26], [.70, .92, .48, .48, '176,130,224', .20]]
+      : [[.20, .22, .34, .40, amber, .30], [.86, .12, .30, .36, '88,168,235', .30], [.72, .94, .44, .46, '150,96,226', .26], [.02, .88, .26, .30, '224,96,140', .16]];
+    for (let i = 0; i < blobs.length; i++) {
+      const [bx, by, rx, ry, rgb, a] = blobs[i];
+      // 极慢的漂移：几十秒一轮，几乎察觉不到，但玻璃后面的光是活的
+      const dx = Math.sin(t * .13 + i * 1.7) * .02 * W;
+      const dy = Math.cos(t * .11 + i * 2.1) * .02 * H;
+      const k = 1 + Math.sin(t * .07 + i) * .06;
+      blob(c, bx * W + dx, by * H + dy, rx * W * k, ry * H * k, rgb, a);
     }
-    const lin = back.createLinearGradient(ox, oy, ox + vw * .88, oy + vh * .47);
+    const lin = c.createLinearGradient(0, 0, W * .88, H * .47);
     lin.addColorStop(0, 'rgba(' + amber + ',' + (light ? '.05' : '.10') + ')');
     lin.addColorStop(.34, light ? 'rgba(96,150,210,.05)' : 'rgba(96,150,210,.09)');
     lin.addColorStop(.68, light ? 'rgba(150,110,220,.07)' : 'rgba(150,110,220,.13)');
     lin.addColorStop(1, 'rgba(' + amber + ',' + (light ? '.04' : '.07') + ')');
-    back.fillStyle = lin;
+    c.fillStyle = lin;
+    c.fillRect(0, 0, W, H);
+  }
+
+  function aurLoop(ts) {
+    // 动效关掉时只保留一张静态极光，不再逐帧重画
+    if (document.body.dataset.fx === 'off') { AUR.raf = 0; return; }
+    AUR.raf = requestAnimationFrame(aurLoop);
+    if (ts - AUR.last < 70) return;
+    AUR.last = ts;
+    drawAurora(ts);
+  }
+
+  function stopAurora() {
+    AUR.on = false;
+    if (AUR.raf) cancelAnimationFrame(AUR.raf);
+    AUR.raf = 0;
+  }
+
+  function auroraWanted() {
+    return document.body.dataset.glass === 'liquid' && !document.body.classList.contains('booting');
+  }
+
+  function syncAurora() {
+    if (!auroraWanted()) { stopAurora(); return; }
+    // 动效从关到开、或主题切换后画布尺寸变了：重画一帧；没有循环就重新起
+    drawAurora(performance.now());
+    if (!AUR.on) AUR.on = true;
+    if (!AUR.raf) AUR.raf = requestAnimationFrame(aurLoop);
+  }
+
+  // 玻璃背后就是极光：直接从 #lgAurora 截一块贴到背景画布上。
+  // 坐标都是 CSS 像素，极光画布本身就是 1:1 的窗口尺寸。
+  function paintScene(back, ox, oy, w, h) {
+    const light = document.body.dataset.theme === 'light';
+    back.fillStyle = light ? '#e9e4d9' : '#05060a';
     back.fillRect(0, 0, w, h);
-    back.restore();
+    const au = aurEl();
+    if (au && au.width > 1) {
+      try { back.drawImage(au, ox, oy, w, h, 0, 0, w, h); } catch (e) {}
+    }
+    return true;
   }
 
   // 往上取「实际看得见的底色」：半透明祖先要一层层压到不透明为止，否则深色主题里
@@ -123,7 +192,7 @@
     const e = getEngine();
     if (!e || !getDrawDom()) return null;
     const o = Object.assign(
-      { tint: 0.35, refract: 44, dispersion: 0.12, material: 'tinted', overflow: true },
+      { tint: 0.35, refract: 44, dispersion: 0.12, material: 'tinted', overflow: true, pad: 7, unit: 0, color: null },
       opts || {}
     );
     if (host.dataset.glassReady !== undefined) return null;
@@ -180,13 +249,13 @@
           readOwn();
         }
         if (w < 2 || h < 2) return null;
-        // 画布比宿主大一圈是为了给透镜的斜面留位置，但多出来的这一圈是我们自己
-        // 画的背景，和真实背景（极光 + 网格）有细微色差，边缘会露出一个方框。
-        // 留 6~8px 够斜面用，肉眼看不出接缝。
-        padX = 7;
-        padTop = 7;
-        padBottom = 10;
-        const unit = Math.max(1, h) / 120;
+        // 画布比宿主大一圈是为了给透镜的斜面留位置。滚动容器（侧栏 / 卡片）
+        // 不能改成 visible，否则内容越界、滚动条乱跳；它们用自己的 pad=0，
+        // 画布正好贴合宿主，斜面在内部收边。
+        padX = o.pad;
+        padTop = o.pad;
+        padBottom = o.pad;
+        const unit = o.unit || Math.max(1, h) / 120;
         const r = host.getBoundingClientRect();
         return {
           left: -padX - host.clientLeft,
@@ -205,7 +274,9 @@
           shadowSoftness: 20.4,
           shadowOffset: 11,
           strength: 1,
-          color: o.material === 'tinted' ? ownColor : tintColor,
+          // 侧栏 / 右栏在浅色主题里本来就是深色仪表轨：玻璃要保住深底，
+          // 否则白字落在浅色极光上直接看不见。显式给一个深色，不靠读宿主。
+          color: o.material === 'tinted' ? (o.color || ownColor) : tintColor,
           border: o.material === 'tinted' && ownBorder ? [ownBorder, ownBorder] : undefined,
           borderAlpha: ownBorder ? 1 : undefined,
           borderWidth: ownBorderWidth || undefined,
@@ -218,10 +289,10 @@
               const rr = host.getBoundingClientRect();
               const ox = rr.left - padX, oy = rr.top - padTop;
               const bw = w + 2 * padX, bh = h + padTop + padBottom;
-              // 只画背景：DOM 快照画不出 CSS 渐变（极光），会把整块玻璃涂成黑色。
-              // 玻璃后面真正该看到的就是极光/底色，文字与控件都是宿主自己的 DOM，
-              // 会盖在 canvas 上面，所以这里不需要快照。
-              paintBackdrop(back, ox, oy, bw, bh);
+              // 从共用场景里截一块：极光 + 玻璃后面真实的文字与控件，
+              // 引擎再对它做折射与磨砂。宿主自己的 DOM 会盖在 canvas 上，
+              // 快照时按 data-glass-ready 跳过了，所以不会重影。
+              paintScene(back, ox, oy, bw, bh);
               return true;
             },
             refract: o.refract,
@@ -297,6 +368,10 @@
 
   function activate() {
     if (!window.LG || !window.LGSN) return false;
+    // 启动序列期间先不挂：满屏动画加整页快照会把开机画面拖死。
+    // 等 body 去掉 booting（watchBody 里盯着 class）再真正开。
+    if (document.body.classList.contains('booting')) { wantActive = true; return false; }
+    wantActive = false;
     active = true;
     ensureCss();
     scan();
@@ -334,8 +409,29 @@
 
   function sync(on) {
     if (on) activate();
-    else deactivate();
+    else { wantActive = false; deactivate(); }
   }
+
+  // 质感 / 主题 / 动效一换，极光底要跟着重来。这一层与引擎无关：
+  // 没有 WebGL2 时页面照样要有极光，只是玻璃退回 CSS 实现。
+  function watchBody() {
+    syncAurora();
+    try {
+      new MutationObserver(() => {
+        syncAurora();
+        // 开机结束：正片的玻璃这时才挂；开机期间积压的场景也重拍一次
+        if (!document.body.classList.contains('booting')) {
+                if (wantActive && !active) activate();
+        }
+      }).observe(document.body, {
+        attributes: true,
+        attributeFilter: ['data-glass', 'data-theme', 'data-fx', 'class'],
+      });
+    } catch (e) {}
+    addEventListener('resize', () => { if (auroraWanted()) syncAurora(); });
+  }
+  if (document.readyState === 'loading') addEventListener('DOMContentLoaded', watchBody, { once: true });
+  else watchBody();
 
   window.PRTSGlass = { attach, activate, deactivate, sync, refresh: poke, get active() { return active; } };
 })();

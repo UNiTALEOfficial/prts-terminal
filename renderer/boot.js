@@ -1395,7 +1395,20 @@
     };
 
     let lastDrawAt = 0;
-    async function frame(now) {
+    // 兜底：开机动画的每一帧都在这里递归排下一帧。只要 frameBody 里任何一处
+    // 抛异常（曾经是音频调度传入负数时间），整条链就断了、画面永远停在原地。
+    // 包一层 catch，出错也照常排下一帧，宁可丢一帧也不能让开机卡死。
+    function frame(now) {
+      const p = frameBody(now);
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => {
+          if (done) return;
+          if (raf) cancelAnimationFrame(raf);   // 防止在同一帧里排了两条循环
+          raf = requestAnimationFrame(frame);
+        });
+      }
+    }
+    async function frameBody(now) {
       if (done) return;
       const t = freezeAt != null ? freezeAt : now - t0;
       if (freezeAt == null) {

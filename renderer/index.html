@@ -13,6 +13,11 @@
 </head>
 <body class="booting">
 
+<!-- 液态玻璃的极光底：由 glass.js 直接画在 canvas 上。
+     玻璃要折射的正是这一层，画在 CSS 伪元素里的渐变玻璃引擎取不到，
+     换成真实 canvas 之后既能看到内容，也能和面板做到像素级对齐。 -->
+<canvas id="lgAurora" class="lg-aurora" aria-hidden="true"></canvas>
+
 <!-- ========== 显像管覆盖层 ========== -->
 <div class="crt" aria-hidden="true"><i></i><b></b></div>
 <i class="holo-sweep" aria-hidden="true"></i>
@@ -54,7 +59,7 @@
     </div>
     <div class="boot-strip bot">
       <span class="caution"></span>
-      <span id="bootBuild">Boot sequence  Build 4.2.13</span>
+      <span id="bootBuild">Boot sequence  Build 4.2.14</span>
       <span class="skip">点击任意处跳过</span>
     </div>
   </div>
@@ -396,7 +401,7 @@
   <span class="vf-grow"></span>
   <span class="vf-tag">PRTS · TERMINAL SERVICE</span>
   <span class="vf-clock" id="vfClock">--:--:--</span>
-  <span class="vf-ver">v4.2.13</span>
+  <span class="vf-ver">v4.2.14</span>
 </footer>
 
 <!-- ========== 权限申请 / 提问 ========== -->

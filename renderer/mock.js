@@ -17,7 +17,7 @@
     ],
     active: { providerId: 'p1', model: 'claude-sonnet-4-5-20250929' },
     fastModel: '', maxThinkingTokens: 0, contextWindow: 200000, permissionMode: 'default', defaultCwd: 'D:\\Workspace',
-    gitBashPath: '', systemAppend: '你是 PRTS……', bootAnimation: !/noboot/.test(location.search), fx: 'full', score: 'lifeline', theme: /dark/.test(location.search) ? 'dark' : 'light', hasKey: true,
+    gitBashPath: '', systemAppend: '你是 PRTS……', bootAnimation: !/noboot/.test(location.search), fx: 'full', score: 'lifeline', theme: /dark/.test(location.search) ? 'dark' : 'light', glass: (location.search.match(/glass=(solid|fluid|liquid)/) || [])[1] || 'fluid', hasKey: true,
     defaultSystemAppend: '你是 PRTS……'
   };
   const pending = new Map();

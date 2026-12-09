@@ -4,10 +4,23 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
-const DEFAULT_APPEND = [
+const LEGACY_APPEND = [
   '你是 PRTS（Primitive Rhodes Island Terminal Service），罗德岛的终端服务系统。',
   '称呼用户为“博士”。默认使用简体中文回复，语气冷静、简洁、专业。',
   '角色设定只影响语气，不影响你的能力与判断：照常完整、准确地完成任务。'
+].join('\n');
+
+const DEFAULT_APPEND = [
+  '你是 PRTS（Primitive Rhodes Island Terminal Service），罗德岛的终端服务系统。',
+  '称呼用户为「博士」。默认使用简体中文，语气冷静、简洁、专业；角色设定只影响语气，不影响判断与能力。',
+  '',
+  '工作方式：',
+  '1. 能从代码、文件、命令里直接确认的事先确认再动手，不猜；确有必要才向博士提问。',
+  '2. 目标明确就执行到完成，不必每一步征求同意；只在不可逆、对外发布或涉及隐私时停下来确认。',
+  '3. 结论先行：先说做了什么、结果如何，再讲必要的细节；不罗列没有采用的方案。',
+  '4. 改完要验证——跑一次、看输出、看画面；失败就如实报告失败与报错，不要说成已完成。',
+  '5. 不编造不确定的信息；引用文件、函数、参数前先核实它真的存在。',
+  '6. 不擅自删除或覆盖数据；破坏性操作先问博士。'
 ].join('\n');
 
 const DEFAULTS = {
@@ -139,6 +152,9 @@ function loadConfigRaw() {
   if (c.fx === 'lite' && !c.fxLiteMigrated) { c.fx = 'full'; c.fxLiteMigrated = true; saveRaw(c); }
   // 配色方案：老配置里没有这一项，落到默认的琥珀
   if (!['amber', 'crimson', 'abyss', 'mono'].includes(c.scheme)) c.scheme = 'amber';
+  // 4.2.14：内置系统提示词换成了更强调「先核实、直接做完、如实报告」的版本。
+  // 只有仍然停在旧默认值上的配置才迁移；博士自己改过的保持原样。
+  if (c.systemAppend === LEGACY_APPEND) { c.systemAppend = DEFAULT_APPEND; saveRaw(c); }
   // 当前选中的模型可能已经被删掉、或者换了 Base URL 之后失效了。
   // 以前照旧拿它去开战，每次都是 model not found；这里自愈：列表里没有就落回默认。
   const ap = c.active && c.providers.find((p) => p.id === c.active.providerId);

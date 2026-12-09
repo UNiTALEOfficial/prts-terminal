@@ -67,6 +67,8 @@
   }
   /** 振荡器：频率可从 f0 滑到 f1 */
   function tone(o) {
+    o.t = Math.max(o.t || 0, ctx.currentTime + 0.005);
+    
     const t = o.t, dur = o.dur;
     const osc = ctx.createOscillator();
     osc.type = o.type || 'sine';
@@ -88,6 +90,7 @@
   }
   /** 滤波噪声：type 为滤波器类型，频率可扫 */
   function noise(o) {
+    o.t = Math.max(o.t || 0, ctx.currentTime + 0.005);
     const t = o.t, dur = o.dur;
     const src = ctx.createBufferSource();
     src.buffer = noiseBuf; src.loop = true;
@@ -124,6 +127,7 @@
   // 起音处补一点锤击噪声。听起来比单纯的正弦/三角波更像真琴。
   const PARTIAL = [1, 0.62, 0.34, 0.20, 0.12, 0.075, 0.045, 0.028];
   function piano(t, name, gain, dest, dur) {
+    t = Math.max(t, ctx.currentTime + 0.005);
     const f0 = hz(name);
     dur = dur || Math.max(1.4, 4.6 - f0 / 320);      // 低音更长，高音更短
     const B = 0.00035;                                // 不谐和度
@@ -165,6 +169,7 @@
   // ---------- 弦乐 ----------
   // 每个音三层锯齿波 + 慢起音 + 缓慢的音高抖动，过一道低通；起音比琴慢，收得也慢。
   function strings(t, freqs, dur, gain, dest, o) {
+    t = Math.max(t, ctx.currentTime + 0.005);
     o = o || {};
     const atk = Math.min(o.attack == null ? 1.4 : o.attack, dur * 0.45);
     const rel = Math.min(o.release == null ? 1.6 : o.release, dur * 0.45);
@@ -199,6 +204,7 @@
 
   /** 一声很低的鼓：只在冻结与锁定用 */
   function boom(t, gain, dest) {
+    t = Math.max(t, ctx.currentTime + 0.005);
     const osc = ctx.createOscillator();
     osc.type = 'sine';
     osc.frequency.setValueAtTime(74, t);
@@ -212,6 +218,7 @@
   }
   /** 反向镲：一串渐强的窄带噪声，停在冻结那一刻 */
   function swell(t, dur, gain, dest) {
+    t = Math.max(t, ctx.currentTime + 0.005);
     const src = ctx.createBufferSource(); src.buffer = noiseBuf;
     const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 0.8;
     f.frequency.setValueAtTime(900, t); f.frequency.linearRampToValueAtTime(5200, t + dur);
@@ -396,12 +403,14 @@
   const PAD_F  = CH.F;
   const PAD_C  = CH.C;
   function bell(t, f, gain, dest, dec) {
+    t = Math.max(t, ctx.currentTime + 0.005);
     const d = dec || 3;
     [[1, 1], [2.01, 0.26], [3.02, 0.09]].forEach(([m, w]) => {
       tone({ t, f0: f * m, dur: d, gain: gain * w, attack: 0.004, type: 'sine', dest, wet: 0.78 });
     });
   }
   function pad(t, freqs, dur, gain, dest, o) {
+    t = Math.max(t, ctx.currentTime + 0.005);
     o = o || {};
     const atk = Math.min(o.attack == null ? 1.2 : o.attack, dur * 0.45);
     const rel = Math.min(o.release == null ? 1.6 : o.release, dur * 0.45);
@@ -612,5 +621,13 @@
     setTimeout(() => { try { if (bootBus) gate(); } catch { /* ignore */ } }, 3400);
   }
 
-  window.PRTSSound = { tap, configure, bootStart, bootFreeze, bootBurst, bootGather, bootLock, decodeTicks, bootCut, fadeScore, gate, online, playMusic, fadeMusic, level, test: preview, warm };
+  // 音频只是气氛：任何一次合成失败都不允许把调用方（开机动画、界面）拖死。
+  const safe = (fn) => function () { try { return fn.apply(this, arguments); } catch (e) { /* 静默 */ } };
+  window.PRTSSound = {
+    tap: safe(tap), configure, bootStart: safe(bootStart), bootFreeze: safe(bootFreeze),
+    bootBurst: safe(bootBurst), bootGather: safe(bootGather), bootLock: safe(bootLock),
+    decodeTicks: safe(decodeTicks), bootCut: safe(bootCut), fadeScore: safe(fadeScore),
+    gate: safe(gate), online: safe(online), playMusic: safe(playMusic), fadeMusic: safe(fadeMusic),
+    level, test: preview, warm
+  };
 })();

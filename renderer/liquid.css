@@ -41,17 +41,17 @@ body[data-glass="liquid"] {
 
 body[data-glass="liquid"][data-theme="light"] {
   --lg-fill: linear-gradient(135deg,
-      rgba(255, 255, 255, .92) 0%,
-      rgba(255, 255, 255, .54) 26%,
-      rgba(255, 255, 255, .40) 58%,
-      rgba(255, 255, 255, .66) 100%),
-    rgba(252, 251, 247, .34);
+      rgba(255, 255, 255, .70) 0%,
+      rgba(255, 255, 255, .30) 26%,
+      rgba(255, 255, 255, .20) 58%,
+      rgba(255, 255, 255, .40) 100%),
+    rgba(252, 251, 247, .20);
   --lg-fill-soft: linear-gradient(135deg,
-      rgba(255, 255, 255, .82) 0%,
-      rgba(255, 255, 255, .46) 32%,
-      rgba(255, 255, 255, .36) 62%,
-      rgba(255, 255, 255, .58) 100%),
-    rgba(252, 251, 247, .30);
+      rgba(255, 255, 255, .58) 0%,
+      rgba(255, 255, 255, .24) 32%,
+      rgba(255, 255, 255, .16) 62%,
+      rgba(255, 255, 255, .32) 100%),
+    rgba(252, 251, 247, .16);
   --lg-rim: rgba(255, 255, 255, .95);
   --lg-rim-dim: rgba(18, 18, 14, .14);
   --lg-hi: #fff;
@@ -278,11 +278,11 @@ body[data-glass="liquid"] .hud-card {
   border-radius: 16px;
   margin-bottom: 10px;
   overflow: hidden;
-  /* 卡片在 hud 这块玻璃里面，再模糊一层只会把颜色抹平、还多付一次高斯：
-     这里退成一层很薄的提亮，交给外层玻璃透色。 */
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
-  background: linear-gradient(150deg, rgba(255, 255, 255, .075), rgba(255, 255, 255, .015)) !important;
+  /* 外层面板已经透明，卡片自己就是那块玻璃：这里必须真的模糊一次，
+     否则右栏只是「半透明色块」，没有液态玻璃的厚度。 */
+  -webkit-backdrop-filter: var(--lg-blur-soft) !important;
+  backdrop-filter: var(--lg-blur-soft) !important;
+  background: var(--lg-fill-soft) !important;
 }
 body[data-glass="liquid"] .hud-card:last-of-type { border-bottom: 1px solid var(--lg-rim) !important; }
 body[data-glass="liquid"] .hud .op-card {
@@ -335,7 +335,6 @@ body[data-glass="liquid"] .sys-log { background: rgba(8, 8, 12, .55); }
    和流体玻璃同一个取舍：浅色主题下左右两栏与中栏抬头本来就是「深色仪表轨 +
    浅字」，玻璃化之后仍然要压在深色一侧，否则浅字落在白玻璃上直接消失。
    中栏与输入框才是奶白玻璃。 */
-body[data-glass="liquid"][data-theme="light"].ark-ui .shell > .sidebar,
 body[data-glass="liquid"][data-theme="light"].ark-ui .shell > .hud {
   background:
     linear-gradient(135deg, rgba(255, 255, 255, .13), rgba(255, 255, 255, .02) 34%, rgba(255, 255, 255, .06) 100%),
@@ -373,8 +372,19 @@ body[data-glass="liquid"][data-theme="light"] .req { background: rgba(255, 255, 
 body[data-glass="liquid"][data-theme="light"] .sys-log { background: rgba(8, 8, 11, .68); }
 
 /* ---------- 滚动条 ---------- */
-body[data-glass="liquid"] ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .18); border-radius: 999px; }
-body[data-glass="liquid"][data-theme="light"] ::-webkit-scrollbar-thumb { background: rgba(18, 18, 14, .22); }
+/* deck.css 给滚动条轨道留了一条 1px 左边框当分隔线；旁边紧挨着卡片边框，
+   看上去就是「框外面还有一道框」。液态下轨道整体透明，只留浮着的滑块。 */
+body[data-glass="liquid"].ark-ui ::-webkit-scrollbar-track {
+  background: transparent !important;
+  border-left: 0 !important;
+}
+body[data-glass="liquid"].ark-ui ::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, .18) !important;
+  border-radius: 999px !important;
+}
+body[data-glass="liquid"][data-theme="light"].ark-ui ::-webkit-scrollbar-thumb {
+  background: rgba(18, 18, 14, .22) !important;
+}
 
 /* ---------- 柔光光标：与流体玻璃同一支，液态下开得更亮一点 ---------- */
 body[data-glass="liquid"][data-fx="full"] .holo-cursor { display: block; }
@@ -540,3 +550,149 @@ body[data-glass="liquid"] .composer :is(textarea, input, .cmd-input) {
 body[data-glass="liquid"] .cmp-head {
   border-radius: 20px 20px 0 0 !important;
 }
+
+/* =========================================================
+   2.0 —— 极光改成真实 canvas，玻璃折得到、也对得齐
+   ---------------------------------------------------------
+   body::before/::after 的渐变是伪元素，玻璃引擎做背景快照时
+   走不到它们，只能画出一片黑底。这里把极光交给 glass.js 画
+   在 #lgAurora 上：页面看到的是它，玻璃采样到的也是它，边缘
+   不会再出现「一块拼上去的方框」。
+   ========================================================= */
+.lg-aurora { display: none; }
+body[data-glass="liquid"] .lg-aurora {
+  display: block;
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 0;
+  pointer-events: none;
+}
+body[data-glass="liquid"]::before,
+body[data-glass="liquid"]::after { display: none !important; content: none !important; animation: none !important; }
+
+/* 极光在玻璃下面，正文层要压住它 */
+body[data-glass="liquid"] .titlebar,
+body[data-glass="liquid"] .shell { position: relative; z-index: 1; }
+
+/* =========================================================
+   2.1 —— 右栏只留一层框
+   ---------------------------------------------------------
+   原来是「hud 面板一层框 + hud-card 一层框 + op-card 再一层」，
+   三层圆角套在一起。现在外层面板完全透明，卡片自己就是玻璃片。
+   ========================================================= */
+body[data-glass="liquid"].ark-ui .shell > .hud {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  padding: 7px;
+}
+body[data-glass="liquid"].ark-ui .shell > .hud::before { opacity: 0 !important; }
+/* 只留一条边框：一像素内阴影会沿着圆角在里面再画一圈线，
+   叠加 1px 边框就成了「框外套框」。厚度交给边框，浮起交给外阴影。 */
+body[data-glass="liquid"] .hud-card {
+  border: 1px solid var(--lg-rim) !important;
+  box-shadow: 0 10px 26px -20px rgba(0, 0, 0, .55) !important;
+}
+body[data-glass="liquid"][data-theme="light"] .hud-card {
+  box-shadow: 0 10px 26px -22px rgba(52, 46, 32, .32) !important;
+}
+body[data-glass="liquid"] .hud-card:last-of-type { border-bottom: 1px solid var(--lg-rim) !important; }
+/* 卡片里面不再套第二层框 */
+body[data-glass="liquid"] .hud .op-card,
+body[data-glass="liquid"] .hud .op-card:hover {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  border-radius: 10px !important;
+}
+
+/* 浅色主题里右栏原本是深色仪表轨（白字）。撤外框时这条权重最高，
+   必须用同样的 [data-theme="light"].ark-ui 前缀压过去。 */
+body[data-glass="liquid"][data-theme="light"].ark-ui .shell > .hud {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+body[data-glass="liquid"][data-theme="light"].ark-ui .shell > .hud { padding: 7px; }
+
+/* 右栏外框撤掉之后，卡片自己承担原来那层深色轨底（浅色主题里是白字） */
+body[data-glass="liquid"][data-theme="light"] .hud-card {
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, .13), rgba(255, 255, 255, .02) 34%, rgba(255, 255, 255, .06) 100%),
+    rgba(10, 10, 14, .86) !important;
+  border-color: rgba(255, 255, 255, .18) !important;
+}
+
+/* =========================================================
+   2.2 —— 补完：把还是「实心块」的几处也换成玻璃
+   ---------------------------------------------------------
+   深色主题下这几处原本是纯色：段落标题的白牌、侧栏底部的
+   黑匣、输入框占位符。液态玻璃要求视线所及都是同一套材质，
+   这里逐条改成薄玻璃 / 提高对比。
+   ========================================================= */
+/* 侧栏段落标题：整条反白牌 → 玻璃上的一条细线（只动侧栏，
+   右栏卡片里的编号牌仍是深色轨上的浅字，不能一起改） */
+body[data-glass="liquid"] .shell > .sidebar .sec-h {
+  background: transparent !important;
+  border-bottom: 1px solid rgba(18, 18, 14, .12);
+  color: #4a4942;
+}
+body[data-glass="liquid"][data-theme="dark"] .shell > .sidebar .sec-h {
+  border-bottom-color: rgba(255, 255, 255, .10);
+  color: rgba(241, 239, 233, .90);
+}
+body[data-glass="liquid"] .shell > .sidebar .sec-h b,
+body[data-glass="liquid"] .shell > .sidebar .sec-h small {
+  background: transparent !important;
+  color: inherit !important;
+}
+
+/* 侧栏底部承台：黑匣 → 与侧栏同材质的玻璃 */
+body[data-glass="liquid"] .sidebar .side-foot {
+  background: transparent !important;
+  border-top-color: var(--lg-rim-dim) !important;
+}
+
+/* 输入框占位符：深色主题里原来的 --bone-3 压在玻璃上偏暗 */
+body[data-glass="liquid"][data-theme="dark"] .composer textarea::placeholder { color: rgba(241, 239, 233, .42); }
+body[data-glass="liquid"][data-theme="dark"] .op-search input::placeholder { color: rgba(241, 239, 233, .40); }
+
+/* 右栏卡片的高光扫光写进底色渐变（hud-card::before/after 是四角 L 型括号，
+   不能占用），斜切面的反光让卡片不像一块平色。 */
+body[data-glass="liquid"] .hud-card {
+  background:
+    linear-gradient(152deg,
+      rgba(255, 255, 255, .17) 0%,
+      rgba(255, 255, 255, .02) 24%,
+      rgba(255, 255, 255, .015) 74%,
+      rgba(255, 255, 255, .07) 100%),
+    rgba(20, 22, 32, .30) !important;
+}
+
+/* =========================================================
+   2.3 —— 浅色液态的两处硬伤
+   ---------------------------------------------------------
+   1) 输入台在浅色下是奶白玻璃，但 textarea 仍在用深色轨道的浅字，
+      打进去的字等于看不见；
+   2) 标题栏被背景虚化成浅色，而栏内遥测用的是浅字（rgba 236,233,225），
+      同样看不见。标题栏在 solid / fluid 里都是深色带，这里保持一致。
+   ========================================================= */
+body[data-glass="liquid"][data-theme="light"] .composer textarea { color: #14140f; }
+body[data-glass="liquid"][data-theme="light"] .composer textarea::placeholder { color: #86847b; }
+body[data-glass="liquid"][data-theme="light"] .titlebar {
+  background: linear-gradient(180deg, #17171b, #0b0b0c) !important;
+  border-bottom-color: rgba(236, 233, 225, .16) !important;
+}
+
+/* 弹层顶条与实体模式一样是 2px（1px 的通用边框把它压细了） */
+body[data-glass="liquid"] .op-menu { border-top-width: 2px !important; }
+/* 抬头里的状态牌补上圆角，跟同一行的 .op-code 一致 */
+body[data-glass="liquid"] .stage-head .op-state { border-radius: 6px !important; }
+/* 区域选择器里的小标签 */
+body[data-glass="liquid"] .zp-cur i { border-radius: 4px !important; }
