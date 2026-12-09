@@ -1,0 +1,398 @@
+/* =========================================================
+   PRTS 液态玻璃（liquid）
+   ---------------------------------------------------------
+   设置 → 人格与外观 → 界面质感 → 液态玻璃。
+
+   这一层是流体玻璃的「清透版」：不再是磨砂厚板，而是把面板做成
+   边缘带高光、中心近乎透明的玻璃片，底下的极光雾直接透上来。
+   曲面、柔角、沿边的反光——参考 Apple Liquid Glass 的观感，
+   但不引外部引擎：PRTS 是原生 HTML/CSS，这里用 backdrop-filter
+   与多层渐变近似，性能代价只落在固定的几个大容器上。
+
+   约束与 fluid.css 相同：
+   1. backdrop-filter 只给固定容器（侧栏 / 右栏 / 标题栏 / 输入框 /
+      对话框 / 弹层），聊天流里的工具块数量太多，只给半透明底。
+   2. 背景伪元素只做 transform 漂移，不参与每帧重绘。
+   3. 浅色主题单独一套数值：奶白玻璃 + 暖雾，边线改用深色细线。
+   ========================================================= */
+
+body[data-glass="liquid"] {
+  --lg-blur: blur(28px) saturate(1.9);
+  --lg-blur-soft: blur(18px) saturate(1.6);
+  --lg-fill: linear-gradient(135deg,
+      rgba(255, 255, 255, .26) 0%,
+      rgba(255, 255, 255, .055) 26%,
+      rgba(255, 255, 255, .025) 55%,
+      rgba(255, 255, 255, .09) 100%),
+    rgba(20, 22, 32, .18);
+  --lg-fill-soft: linear-gradient(135deg,
+      rgba(255, 255, 255, .14) 0%,
+      rgba(255, 255, 255, .04) 30%,
+      rgba(255, 255, 255, .015) 60%,
+      rgba(255, 255, 255, .07) 100%),
+    rgba(18, 20, 28, .14);
+  --lg-rim: rgba(255, 255, 255, .36);
+  --lg-rim-dim: rgba(255, 255, 255, .12);
+  --lg-hi: rgba(255, 255, 255, .65);
+  --lg-lo: rgba(0, 0, 0, .42);
+  --lg-shadow: 0 26px 70px -28px rgba(0, 0, 0, .92);
+  background: #05060a;
+}
+
+body[data-glass="liquid"][data-theme="light"] {
+  --lg-fill: linear-gradient(135deg,
+      rgba(255, 255, 255, .92) 0%,
+      rgba(255, 255, 255, .54) 26%,
+      rgba(255, 255, 255, .40) 58%,
+      rgba(255, 255, 255, .66) 100%),
+    rgba(252, 251, 247, .34);
+  --lg-fill-soft: linear-gradient(135deg,
+      rgba(255, 255, 255, .82) 0%,
+      rgba(255, 255, 255, .46) 32%,
+      rgba(255, 255, 255, .36) 62%,
+      rgba(255, 255, 255, .58) 100%),
+    rgba(252, 251, 247, .30);
+  --lg-rim: rgba(255, 255, 255, .95);
+  --lg-rim-dim: rgba(18, 18, 14, .14);
+  --lg-hi: #fff;
+  --lg-lo: rgba(50, 46, 34, .22);
+  --lg-shadow: 0 26px 64px -30px rgba(52, 46, 32, .45);
+  background: #e9e4d9;
+}
+
+/* ---------- 背景：四团极光，比流体玻璃更亮、更饱和 ---------- */
+body[data-glass="liquid"]::before {
+  display: block !important;
+  content: "";
+  position: fixed;
+  inset: -20%;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 1 !important;
+  background:
+    radial-gradient(40% 46% at 20% 22%, rgba(var(--amber-rgb), .50), transparent 68%),
+    radial-gradient(36% 42% at 82% 14%, rgba(88, 168, 235, .50), transparent 70%),
+    radial-gradient(52% 54% at 68% 92%, rgba(150, 96, 226, .40), transparent 72%),
+    radial-gradient(30% 36% at 8% 84%, rgba(224, 96, 140, .28), transparent 70%);
+  /* 不再给整层加 filter: blur()：固定层的巨型高斯在软件合成下会被整块丢掉
+     （预览里背景全黑），而且每帧都要重算。径向渐变本身就是软的。 */
+  animation: lgDrift 46s ease-in-out infinite alternate;
+  will-change: transform;
+}
+body[data-glass="liquid"][data-theme="light"]::before {
+  background:
+    radial-gradient(42% 48% at 18% 20%, rgba(var(--amber-rgb), .40), transparent 70%),
+    radial-gradient(38% 44% at 84% 18%, rgba(96, 162, 214, .26), transparent 72%),
+    radial-gradient(54% 56% at 70% 92%, rgba(176, 130, 224, .18), transparent 74%);
+}
+body[data-glass="liquid"]::after {
+  content: "";
+  display: block;
+  position: fixed;
+  inset: -14%;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 1;
+  background:
+    linear-gradient(118deg,
+      rgba(var(--amber-rgb), .10) 0%,
+      rgba(96, 150, 210, .09) 34%,
+      rgba(150, 110, 220, .13) 68%,
+      rgba(var(--amber-rgb), .07) 100%),
+    radial-gradient(24% 28% at 72% 62%, rgba(var(--amber-rgb), .16), transparent 70%),
+    radial-gradient(22% 26% at 28% 70%, rgba(150, 200, 235, .10), transparent 70%),
+    radial-gradient(16% 20% at 52% 10%, rgba(var(--amber-rgb), .10), transparent 70%);
+  animation: lgDrift2 34s ease-in-out infinite alternate;
+  will-change: transform;
+}
+body[data-glass="liquid"][data-fx="off"]::before,
+body[data-glass="liquid"][data-fx="off"]::after { animation: none; }
+@keyframes lgDrift {
+  0%   { transform: translate3d(-2.5%, -2%, 0) rotate(-1.6deg) scale(1.05); }
+  50%  { transform: translate3d(1.2%, .8%, 0) rotate(.7deg) scale(1.1); }
+  100% { transform: translate3d(3.4%, 2.4%, 0) rotate(1.8deg) scale(1.14); }
+}
+@keyframes lgDrift2 {
+  0%   { transform: translate3d(2.4%, 1.2%, 0) rotate(1.2deg) scale(1.07); }
+  100% { transform: translate3d(-3.4%, -2.2%, 0) rotate(-1.4deg) scale(1.13); }
+}
+
+/* ---------- 玻璃基底：所有大容器共用 ---------- */
+body[data-glass="liquid"].ark-ui .shell > .sidebar,
+body[data-glass="liquid"].ark-ui .shell > .hud,
+body[data-glass="liquid"] .titlebar,
+body[data-glass="liquid"] .stage-head,
+body[data-glass="liquid"].ark-ui .shell .composer,
+body[data-glass="liquid"] .dialog,
+body[data-glass="liquid"] .mdl-pop,
+body[data-glass="liquid"] .zone-pop,
+body[data-glass="liquid"] .op-menu,
+body[data-glass="liquid"] .hud-card {
+  background: var(--lg-fill) !important;
+  -webkit-backdrop-filter: var(--lg-blur) !important;
+  backdrop-filter: var(--lg-blur) !important;
+  border: 1px solid var(--lg-rim) !important;
+  box-shadow:
+    inset 0 1px 0 var(--lg-hi),
+    inset 1px 1px 0 rgba(255, 255, 255, .10),
+    inset 0 -1px 0 var(--lg-lo),
+    inset 0 18px 32px -26px rgba(255, 255, 255, .35),
+    var(--lg-shadow) !important;
+  clip-path: none !important;
+}
+
+/* ---------- 左栏 / 右栏：浮起来的玻璃板 ---------- */
+body[data-glass="liquid"].ark-ui .shell > .sidebar,
+body[data-glass="liquid"].ark-ui .shell > .hud {
+  margin: 7px;
+  border-radius: 22px;
+  overflow: hidden;
+}
+body[data-glass="liquid"].ark-ui .shell > .sidebar { border-right: 1px solid var(--lg-rim) !important; }
+body[data-glass="liquid"].ark-ui .shell > .hud { border-left: 1px solid var(--lg-rim) !important; }
+body[data-glass="liquid"].ark-ui .shell > .sidebar::before,
+body[data-glass="liquid"].ark-ui .shell > .hud::before { opacity: .35; }
+
+/* 中栏透明，让极光透上来 */
+body[data-glass="liquid"] .stage { background: rgba(5, 6, 10, .10) !important; }
+body[data-glass="liquid"][data-theme="light"] .stage { background: rgba(252, 251, 247, .34) !important; }
+
+/* ---------- 标题栏：一条薄玻璃 ---------- */
+body[data-glass="liquid"] .titlebar {
+  background: linear-gradient(180deg, rgba(255, 255, 255, .13), rgba(255, 255, 255, .035) 60%, rgba(0, 0, 0, .12)) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(1.8) !important;
+  backdrop-filter: blur(22px) saturate(1.8) !important;
+  border-bottom: 1px solid var(--lg-rim-dim) !important;
+  box-shadow: inset 0 1px 0 var(--lg-hi), 0 12px 34px -26px rgba(0, 0, 0, .8) !important;
+  clip-path: none !important;
+}
+body[data-glass="liquid"][data-theme="light"] .titlebar {
+  background: linear-gradient(180deg, rgba(255, 255, 255, .94), rgba(255, 255, 255, .62)) !important;
+  border-bottom-color: rgba(18, 18, 14, .12) !important;
+}
+
+/* ---------- 中栏抬头：圆角玻璃带 ---------- */
+body[data-glass="liquid"] .stage-head {
+  background: var(--lg-fill-soft) !important;
+  -webkit-backdrop-filter: var(--lg-blur-soft) !important;
+  backdrop-filter: var(--lg-blur-soft) !important;
+  border: 1px solid var(--lg-rim-dim) !important;
+  border-radius: 18px;
+  margin: 8px 12px 0;
+  box-shadow: inset 0 1px 0 var(--lg-hi), 0 14px 34px -26px rgba(0, 0, 0, .7) !important;
+}
+
+/* ---------- 输入框：最厚的一块液态玻璃 ---------- */
+body[data-glass="liquid"].ark-ui .shell .composer {
+  background: linear-gradient(160deg,
+      rgba(255, 255, 255, .19) 0%,
+      rgba(255, 255, 255, .05) 30%,
+      rgba(255, 255, 255, .025) 62%,
+      rgba(255, 255, 255, .10) 100%) !important;
+  -webkit-backdrop-filter: blur(32px) saturate(2) !important;
+  backdrop-filter: blur(32px) saturate(2) !important;
+  border-radius: 20px;
+  margin: 0 24px 16px;
+}
+body[data-glass="liquid"] .composer textarea { background: transparent; }
+body[data-glass="liquid"] .composer:focus-within {
+  border-color: rgba(255, 255, 255, .46) !important;
+  box-shadow:
+    inset 0 1px 0 var(--lg-hi),
+    inset 0 -1px 0 var(--lg-lo),
+    0 26px 60px -24px rgba(0, 0, 0, .95),
+    0 0 42px -10px rgba(var(--amber-rgb), .40) !important;
+}
+
+/* ---------- 按钮：清透玻璃胶囊 ---------- */
+body[data-glass="liquid"] :is(.btn-new, .btn-model, .btn-zone, .btn-ghost, #attachBtn) {
+  background: linear-gradient(150deg, rgba(255, 255, 255, .20), rgba(255, 255, 255, .045) 42%, rgba(255, 255, 255, .10)) !important;
+  -webkit-backdrop-filter: var(--lg-blur-soft) !important;
+  backdrop-filter: var(--lg-blur-soft) !important;
+  border: 1px solid var(--lg-rim) !important;
+  border-radius: 14px !important;
+  box-shadow:
+    inset 0 1px 0 var(--lg-hi),
+    inset 0 -1px 0 rgba(0, 0, 0, .22),
+    0 14px 30px -20px rgba(0, 0, 0, .8) !important;
+  clip-path: none !important;
+  transition: transform .18s cubic-bezier(.2, .9, .3, 1.35), box-shadow .25s, border-color .25s !important;
+}
+body[data-glass="liquid"] :is(.btn-new, .btn-model, .btn-zone, .btn-ghost, #attachBtn):hover {
+  transform: translateY(-1px) scale(1.015);
+  border-color: rgba(255, 255, 255, .55) !important;
+  box-shadow:
+    inset 0 1px 0 #fff,
+    inset 0 -1px 0 rgba(0, 0, 0, .2),
+    0 18px 38px -20px rgba(0, 0, 0, .85),
+    0 0 24px -8px rgba(var(--amber-rgb), .35) !important;
+}
+body[data-glass="liquid"] :is(.btn-new, .btn-model, .btn-zone, .btn-ghost, #attachBtn):active {
+  transform: translateY(1px) scale(.985);
+}
+/* 执行 / 中止：有色玻璃（tinted），仍然是玻璃，不是实心块 */
+body[data-glass="liquid"] .btn-exec {
+  background:
+    linear-gradient(150deg, rgba(255, 255, 255, .55), rgba(255, 255, 255, .10) 48%, rgba(255, 255, 255, .28)),
+    rgba(var(--amber-rgb), .72) !important;
+  border: 1px solid rgba(255, 255, 255, .65) !important;
+  border-radius: 14px !important;
+  box-shadow:
+    inset 0 1px 0 #fff,
+    inset 0 -1px 0 rgba(120, 80, 0, .35),
+    0 16px 34px -18px rgba(var(--amber-rgb), .55) !important;
+  clip-path: none !important;
+  transition: transform .18s cubic-bezier(.2, .9, .3, 1.35), filter .2s !important;
+}
+body[data-glass="liquid"] .btn-exec:hover { filter: brightness(1.06); transform: translateY(-1px) scale(1.015); }
+body[data-glass="liquid"] .btn-exec:active { transform: translateY(1px) scale(.985); }
+body[data-glass="liquid"] .btn-abort {
+  background:
+    linear-gradient(150deg, rgba(255, 255, 255, .34), rgba(255, 255, 255, .05) 48%, rgba(255, 255, 255, .16)),
+    rgba(206, 62, 54, .30) !important;
+  border: 1px solid rgba(255, 130, 120, .55) !important;
+  border-radius: 14px !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .55),
+    inset 0 -1px 0 rgba(80, 10, 8, .35),
+    0 16px 34px -18px rgba(200, 40, 30, .45) !important;
+  clip-path: none !important;
+}
+
+/* 下拉弹层 / 右键菜单 / 对话框：圆角玻璃片 */
+body[data-glass="liquid"] .mdl-pop,
+body[data-glass="liquid"] .zone-pop,
+body[data-glass="liquid"] .op-menu,
+body[data-glass="liquid"] .dialog {
+  /* .req 也带 border-radius:10px（聊天里的权限条），设置窗同时有这两个类，
+     后写的 .req 会把圆角压回去，所以这里必须 !important。 */
+  border-radius: 20px !important;
+}
+body[data-glass="liquid"] .dialog { background: linear-gradient(150deg, rgba(255, 255, 255, .14), rgba(255, 255, 255, .03) 46%, rgba(255, 255, 255, .07)), rgba(22, 24, 34, .78) !important; }
+body[data-glass="liquid"] .op-menu { border-top-color: var(--amber) !important; }
+body[data-glass="liquid"] .mdl-pop { overflow: hidden; }
+
+/* 右栏卡片：一张张玻璃小片 */
+body[data-glass="liquid"] .hud-card {
+  border-radius: 16px;
+  margin-bottom: 10px;
+  overflow: hidden;
+  /* 卡片在 hud 这块玻璃里面，再模糊一层只会把颜色抹平、还多付一次高斯：
+     这里退成一层很薄的提亮，交给外层玻璃透色。 */
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  background: linear-gradient(150deg, rgba(255, 255, 255, .075), rgba(255, 255, 255, .015)) !important;
+}
+body[data-glass="liquid"] .hud-card:last-of-type { border-bottom: 1px solid var(--lg-rim) !important; }
+body[data-glass="liquid"] .hud .op-card {
+  background: linear-gradient(150deg, rgba(255, 255, 255, .12), rgba(255, 255, 255, .02)) !important;
+  border: 1px solid var(--lg-rim-dim) !important;
+  border-radius: 14px;
+  clip-path: none !important;
+}
+
+/* 左栏作战条目：悬停时浮起 */
+body[data-glass="liquid"] .op-item {
+  border-radius: 12px;
+  border-left-color: transparent !important;
+  transition: background .2s, border-color .2s, transform .18s;
+}
+body[data-glass="liquid"] .op-item:hover {
+  background: linear-gradient(150deg, rgba(255, 255, 255, .14), rgba(255, 255, 255, .03)) !important;
+  border-left-color: rgba(var(--amber-rgb), .65) !important;
+  transform: translateX(2px);
+}
+body[data-glass="liquid"] .op-item.active {
+  background: linear-gradient(150deg, rgba(var(--amber-rgb), .26), rgba(var(--amber-rgb), .06)) !important;
+  border-left-color: var(--amber) !important;
+  border-radius: 12px;
+}
+
+/* 下拉框 / 表单输入：同样收成小玻璃片，不再是一块实心深色 */
+body[data-glass="liquid"] :is(.perm-select select, .form select, .form input, .form textarea) {
+  background: linear-gradient(150deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, .04) 60%, rgba(255, 255, 255, .08)) !important;
+  border: 1px solid var(--lg-rim-dim) !important;
+  border-radius: 10px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28);
+}
+body[data-glass="liquid"][data-theme="light"] :is(.perm-select select, .form select, .form input, .form textarea) {
+  background: rgba(255, 255, 255, .62) !important;
+  border-color: rgba(18, 18, 14, .14) !important;
+  box-shadow: inset 0 1px 0 #fff;
+}
+
+/* ---------- 聊天流：半透明底，不开模糊 ---------- */
+body[data-glass="liquid"] .tool {
+  background: rgba(22, 24, 34, .34) !important;
+  border-color: rgba(255, 255, 255, .10) !important;
+  border-radius: 12px;
+}
+body[data-glass="liquid"] .req { background: rgba(22, 24, 34, .38); border-radius: 10px; }
+body[data-glass="liquid"] .sys-log { background: rgba(8, 8, 12, .55); }
+
+/* ---------- 浅色主题的细节 ----------
+   和流体玻璃同一个取舍：浅色主题下左右两栏与中栏抬头本来就是「深色仪表轨 +
+   浅字」，玻璃化之后仍然要压在深色一侧，否则浅字落在白玻璃上直接消失。
+   中栏与输入框才是奶白玻璃。 */
+body[data-glass="liquid"][data-theme="light"].ark-ui .shell > .sidebar,
+body[data-glass="liquid"][data-theme="light"].ark-ui .shell > .hud {
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, .13), rgba(255, 255, 255, .02) 34%, rgba(255, 255, 255, .06) 100%),
+    rgba(10, 10, 14, .86) !important;
+  border-color: rgba(255, 255, 255, .18) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .20),
+    inset 0 -1px 0 rgba(0, 0, 0, .40),
+    0 24px 60px -30px rgba(40, 38, 30, .45) !important;
+}
+body[data-glass="liquid"][data-theme="light"] .stage-head {
+  background: linear-gradient(150deg, rgba(255, 255, 255, .10), rgba(255, 255, 255, .02) 40%, rgba(255, 255, 255, .05)),
+    rgba(11, 11, 13, .86) !important;
+  border-color: rgba(255, 255, 255, .14) !important;
+}
+/* 深色轨里的卡片：提亮一层白，而不是用奶白玻璃 */
+body[data-glass="liquid"][data-theme="light"] .hud-card {
+  background: linear-gradient(150deg, rgba(255, 255, 255, .085), rgba(255, 255, 255, .02)) !important;
+}
+body[data-glass="liquid"][data-theme="light"].ark-ui .shell .composer {
+  background: linear-gradient(160deg, rgba(255, 255, 255, .90), rgba(255, 255, 255, .52) 40%, rgba(255, 255, 255, .70)) !important;
+}
+body[data-glass="liquid"][data-theme="light"] .dialog,
+body[data-glass="liquid"][data-theme="light"] .mdl-pop,
+body[data-glass="liquid"][data-theme="light"] .zone-pop,
+body[data-glass="liquid"][data-theme="light"] .op-menu {
+  background: linear-gradient(150deg, rgba(255, 255, 255, .96), rgba(255, 255, 255, .72)) !important;
+  border-color: rgba(255, 255, 255, .98) !important;
+}
+body[data-glass="liquid"][data-theme="light"] .tool {
+  background: rgba(255, 255, 255, .46) !important;
+  border-color: rgba(18, 18, 14, .10) !important;
+}
+body[data-glass="liquid"][data-theme="light"] .req { background: rgba(255, 255, 255, .52); }
+body[data-glass="liquid"][data-theme="light"] .sys-log { background: rgba(8, 8, 11, .68); }
+
+/* ---------- 滚动条 ---------- */
+body[data-glass="liquid"] ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .18); border-radius: 999px; }
+body[data-glass="liquid"][data-theme="light"] ::-webkit-scrollbar-thumb { background: rgba(18, 18, 14, .22); }
+
+/* ---------- 柔光光标：与流体玻璃同一支，液态下开得更亮一点 ---------- */
+body[data-glass="liquid"][data-fx="full"] .holo-cursor { display: block; }
+body[data-glass="liquid"][data-fx="full"] .holo-cursor.on { opacity: 1; }
+body[data-glass="liquid"][data-fx="full"][data-theme="light"] .holo-cursor::before {
+  background: radial-gradient(circle at 50% 50%,
+              rgba(var(--amber-rgb), .20) 0,
+              rgba(var(--amber-rgb), .06) 26%,
+              transparent 62%);
+}
+
+/* ---------- 标准档的性能降级：磨砂半径砍到 10px ----------
+   与 fluid 同理：光雾在动，每一帧都要重截背景做高斯，半径直接决定成本。 */
+body.ark-ui[data-fx="normal"][data-glass="liquid"] .shell > .sidebar,
+body.ark-ui[data-fx="normal"][data-glass="liquid"] .shell > .hud,
+body.ark-ui[data-fx="normal"][data-glass="liquid"] .titlebar,
+body.ark-ui[data-fx="normal"][data-glass="liquid"] .stage-head,
+body.ark-ui[data-fx="normal"][data-glass="liquid"] .composer {
+  -webkit-backdrop-filter: blur(10px) saturate(1.3) !important;
+  backdrop-filter: blur(10px) saturate(1.3) !important;
+}
+
