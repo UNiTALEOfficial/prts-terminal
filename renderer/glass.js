@@ -15,10 +15,13 @@
     // 只给真正「浮在半空、背后是极光或画面」的面挂引擎：
     // 对话框、模型搜索、区域选择、右键菜单。输入框 / 侧栏 / 右栏交给
     // CSS 玻璃（backdrop-filter 直接模糊真实内容，比快照便宜一个数量级）。
-    ['.dialog', { material: 'tinted', tint: 0.55 }],
-    ['.mdl-pop', { material: 'tinted', tint: 0.55 }],
-    ['.zone-pop', { material: 'tinted', tint: 0.55 }],
-    ['.op-menu', { material: 'tinted', tint: 0.55 }],
+    // overflow:false：这四个浮层在液态下都有 20px 圆角，宿主必须保持
+    // overflow:hidden 才能把标题黑带 / 条纹 / 画布那圈斜面裁进圆角里。
+    // 以前默认把它改成 visible，结果直角全露在外面，还多出一圈发白的边。
+    ['.dialog', { material: 'tinted', tint: 0.55, overflow: false }],
+    ['.mdl-pop', { material: 'tinted', tint: 0.55, overflow: false }],
+    ['.zone-pop', { material: 'tinted', tint: 0.55, overflow: false }],
+    ['.op-menu', { material: 'tinted', tint: 0.55, overflow: false }],
   ];
 
   const views = new Set();

@@ -30,7 +30,7 @@ if (-not $RootDir) {
 $Backup = Join-Path $Root 'backup'
 $NpmFlag = Join-Path $Root '.needs-npm'
 # 只有这些会被更新 / 备份 / 回滚；node_modules、backup 和用户的其他文件一律不碰
-$Keep = @('src', 'renderer', 'tools', 'docs', 'package.json', 'README.md', '启动PRTS.bat', 'rollback.bat', 'PRTS-界面预览.html', 'VERSION', 'prts.ico', '.gitignore', '.gitattributes')
+$Keep = @('src', 'renderer', 'tools', 'docs', 'package.json', 'README.md', '启动PRTS.bat', 'rollback.bat', '上传到GitHub.bat', 'PRTS-界面预览.html', 'VERSION', 'prts.ico', '.gitignore', '.gitattributes')
 $Dirs = @('src', 'renderer', 'tools', 'docs')
 $Utf8NoBom = New-Object Text.UTF8Encoding $false
 
@@ -198,7 +198,8 @@ function MakeShortcuts {
     $defs += ,@{ Name = '启动 PRTS'; Target = $el; Args = '.'; Desc = 'PRTS 终端服务' }
   }
   foreach ($b in @(@{ F = 'update.bat'; N = '更新 PRTS'; D = '安装安装目录里的 prts-update-*.zip' },
-                   @{ F = 'rollback.bat'; N = '回滚 PRTS 版本'; D = '回到更新前的上一个版本' })) {
+                   @{ F = 'rollback.bat'; N = '回滚 PRTS 版本'; D = '回到更新前的上一个版本' },
+                   @{ F = '上传到GitHub.bat'; N = '上传 PRTS 到 GitHub'; D = '推送源码并发布 Release' })) {
     $t = Join-Path $Root $b.F
     if (Test-Path -LiteralPath $t) { $defs += ,@{ Name = $b.N; Target = $t; Args = ''; Desc = $b.D } }
   }
@@ -215,7 +216,7 @@ function MakeShortcuts {
     } catch { }
   }
   # 三个 .bat 藏起来：双击走快捷方式，文件本身不需要露在文件夹里
-  foreach ($f in @('启动PRTS.bat', 'update.bat', 'rollback.bat')) {
+  foreach ($f in @('启动PRTS.bat', 'update.bat', 'rollback.bat', '上传到GitHub.bat')) {
     $t = Join-Path $Root $f
     if (Test-Path -LiteralPath $t) { try { & attrib.exe +h $t 2>$null | Out-Null } catch { } }
   }
@@ -237,43 +238,6 @@ function StartPrts {
   try { Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList ('"' + $b + '"'); $ok = $true } catch { }
   if (-not $ok) {
     try { Start-Process -FilePath $b -WorkingDirectory $Root } catch { Say ('请手动双击 启动PRTS.bat（' + $_.Exception.Message + '）') 'Yellow' }
-  }
-}
-
-# ---------- GitHub：同步源码 + 发布 Release ----------
-# 全部合并进 update.bat：一次双击 = 装机 + 推源码 + 发 Release。
-# 走 REST API 而不是 git：这台机器上 git 自带的 libcurl 连 github.com:443 会 21 秒
-# 超时，本机 SSH key 又属于另一个账号。两步都是附带的，失败不影响更新本身。
-function Sync-GitHub([string]$Source = '', [string]$Version = '') {
-  if (-not $Source) { $Source = $Root }
-  if (-not $Version) { $Version = (Ver) }
-  $sync = Join-Path $Source 'tools\github-sync.ps1'
-  if (-not (Test-Path -LiteralPath $sync)) { return }
-  if (-not (Test-Path -LiteralPath (Join-Path $env:APPDATA 'PRTS Terminal\github-token.dat'))) { return }
-  Line
-  Say '> 同步源码到 GitHub…' 'Cyan'
-  try {
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $sync -Root $Source -Version $Version
-  } catch {
-    Say ('> GitHub 同步失败，不影响更新：' + $_.Exception.Message) 'Yellow'
-  }
-}
-function Publish-Release([string]$Version = '') {
-  if (-not $Version) { $Version = (Ver) }
-  $pub = Join-Path $Root 'tools\publish-release.ps1'
-  $exe = Join-Path $Root ('dist\PRTS-Terminal-Setup-' + $Version + '.exe')
-  if (-not (Test-Path -LiteralPath $pub)) { return }
-  if (-not (Test-Path -LiteralPath $exe)) {
-    Say ('> dist 里没有 ' + $Version + ' 的安装包，跳过 Release 发布。') 'Yellow'
-    return
-  }
-  if (-not (Test-Path -LiteralPath (Join-Path $env:APPDATA 'PRTS Terminal\github-token.dat'))) { return }
-  Line
-  Say '> 发布 Release…' 'Cyan'
-  try {
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $pub
-  } catch {
-    Say ('> Release 发布失败，不影响更新：' + $_.Exception.Message) 'Yellow'
   }
 }
 
@@ -336,17 +300,7 @@ if (-not $Zip) {
   if ($pick) { $Zip = $pick.FullName }
 }
 if (-not $Zip -or -not (Test-Path -LiteralPath $Zip)) {
-  # 没有更新包可装：如果本目录已经有当前版本的安装包，就只做「同步 + 发布」。
-  $cur = Ver
-  $exe = Join-Path $Root ('dist\PRTS-Terminal-Setup-' + $cur + '.exe')
-  if (Test-Path -LiteralPath $exe) {
-    Say ('没有可安装的更新包，直接发布当前版本 ' + $cur + '。') 'Yellow'
-    Sync-GitHub -Source $Root -Version $cur
-    Publish-Release -Version $cur
-    Line
-    Say '[ OK ] 发布流程结束。' 'Green'
-    exit 0
-  }
+  # 没有更新包可装。只上传/发布请单独双击 上传到GitHub.bat（不再挡着更新流程）。
   if (Test-Path -LiteralPath (Join-Path $Root 'node_modules\electron')) { Say '没有找到新的更新包（prts-update-*.zip）。' 'Yellow' } else { Say '没有找到更新包（prts-update-*.zip）。' 'Red' }
   Say '把更新包放进安装文件夹、下载文件夹或桌面，或者直接拖到 update.bat 上，再运行一次。'
   exit 1
@@ -374,13 +328,9 @@ try {
   if ($manifest -and $manifest.notes) { foreach ($n in $manifest.notes) { Say ('    - ' + $n) } }
   Line
 
-  # 版本相同：本机不用重装，直接拿更新包里的内容去同步 + 发布
+  # 版本相同：本机不用重装。上传/发布走单独的 上传到GitHub.bat。
   if ($newVer -ne '?' -and (VerNum $newVer) -eq (VerNum (Ver)) -and -not $Force) {
-    Say ('已经是 ' + $newVer + '，跳过本机安装，直接同步并发布。') 'Cyan'
-    Sync-GitHub -Source $src -Version $newVer
-    Publish-Release -Version $newVer
-    Line
-    Say '[ OK ] 完成。' 'Green'
+    Say ('已经是 ' + $newVer + '，无需更新。') 'Cyan'
     exit 0
   }
   if ($newVer -ne '?' -and (VerNum $newVer) -lt (VerNum (Ver)) -and -not $Force) {
@@ -458,10 +408,10 @@ Say ('[ OK ] 更新完成，当前版本：' + (Ver)) 'Green'
 Say '       出问题可以双击 rollback.bat 回到上一个版本。'
 Line
 MakeShortcuts
+# 装完立刻重开 PRTS：上传源码 / 发 Release 已经拆到 上传到GitHub.bat，
+# 不再等它传完才让博士开始用。
 StartPrts
-# 装机完成后接着把源码推上仓库、发 Release（失败不影响已完成的更新）
-Sync-GitHub -Source $Root -Version (Ver)
-Publish-Release -Version (Ver)
 Line
-Say '[ OK ] 全部完成。' 'Green'
+Say '[ OK ] 更新完成。' 'Green'
+Say '       要上传源码 / 发布 Release，双击 上传到GitHub.bat。'
 exit 0

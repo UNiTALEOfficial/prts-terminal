@@ -482,6 +482,16 @@
         <p class="row-note">收进托盘后程序仍在运行，托盘图标在任务栏右下角（可能在折叠区里），点一下就能回来；再双击 <code>启动PRTS.bat</code> 也会把窗口叫回来，不会开出第二个实例。作战进行中收进托盘时 PRTS 会关掉后台节流，作战照常全速跑，跑完自动恢复省电。</p>
       </fieldset>
       <fieldset>
+        <legend>更新</legend>
+        <label class="check"><input type="checkbox" name="autoUpdate"> 每次打开时静默检查 GitHub 上的新版本，有更新就提醒我</label>
+        <div class="row-btns">
+          <button type="button" id="updCheck" class="btn-ghost sm">检查更新</button>
+          <button type="button" id="updOpen" class="btn-ghost sm" hidden>前往下载</button>
+          <span id="updState" class="test-out"></span>
+        </div>
+        <p class="row-note">当前版本 <code id="updCur">—</code>。检查只是读取 GitHub 上的公开版本号，不会上传任何东西；发现新版本会打开 Release 页面，由你自己决定要不要下载安装。</p>
+      </fieldset>
+      <fieldset>
         <legend>长期记忆</legend>
         <p class="row-note">PRTS 每次作战都会读取这里的记忆（你的偏好、各门作业的格式约定等）。你让它「记住」什么，它会自己写进去；也可以直接打开文件夹手动编辑。</p>
         <div id="memList" class="mem-list"></div>

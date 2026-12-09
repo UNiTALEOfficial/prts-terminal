@@ -371,6 +371,8 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .req .tool-line .t-tag { font-family: var(--f-latin); font-size: 11px; font-weight: 700; letter-spacing: .08em; padding: 1px 8px; background: var(--amber); color: #14140f; }
 .req .tool-line b { font-size: 15px; }
 .req .why { color: var(--bone-2); font-size: 13px; margin: 0 0 10px; }
+.upd-notes { margin: 4px 0 0; padding-left: 18px; color: var(--bone-2); font-size: 12.5px; line-height: 1.65; }
+.upd-notes li { margin: 2px 0; }
 .req pre { margin: 0; background: var(--code-bg); border: 1px solid var(--line); padding: 10px 12px; font: 12px/1.55 var(--f-mono); white-space: pre-wrap; word-break: break-all; max-height: 46vh; overflow: auto; color: var(--bone-2); }
 .btn-deny { padding: 6px 16px; border: 1px solid var(--line); color: var(--bone-2); }
 .btn-deny:hover { border-color: var(--red); color: #ffb3ad; }
@@ -6218,6 +6220,9 @@ body.ark-ui[data-fx="normal"][data-glass="liquid"] .composer {
 /* ---------- 大容器：补齐圆角并裁切子元素 ---------- */
 /* .dialog 本身不滚动（滚动的是内部的 .dlg-body），裁切只影响条纹/标题带 */
 body[data-glass="liquid"] .dialog { overflow: hidden; }
+/* 模型 / 区域弹层、右键菜单同样要裁进 20px 圆角，否则标题带与条纹的直角会露出来 */
+body[data-glass="liquid"] .mdl-pop,
+body[data-glass="liquid"] .zone-pop { overflow: hidden; }
 /* 裁掉底部信号条在圆角外的方角；stage-head 本身不滚动 */
 body[data-glass="liquid"] .stage-head { overflow: hidden; }
 body[data-glass="liquid"] .op-menu { overflow: hidden; }
@@ -6968,6 +6973,16 @@ body[data-glass="liquid"] .zp-cur i { border-radius: 4px !important; }
           <button type="button" id="quitNow" class="btn-ghost sm danger">完全退出 PRTS</button>
         </div>
         <p class="row-note">收进托盘后程序仍在运行，托盘图标在任务栏右下角（可能在折叠区里），点一下就能回来；再双击 <code>启动PRTS.bat</code> 也会把窗口叫回来，不会开出第二个实例。作战进行中收进托盘时 PRTS 会关掉后台节流，作战照常全速跑，跑完自动恢复省电。</p>
+      </fieldset>
+      <fieldset>
+        <legend>更新</legend>
+        <label class="check"><input type="checkbox" name="autoUpdate"> 每次打开时静默检查 GitHub 上的新版本，有更新就提醒我</label>
+        <div class="row-btns">
+          <button type="button" id="updCheck" class="btn-ghost sm">检查更新</button>
+          <button type="button" id="updOpen" class="btn-ghost sm" hidden>前往下载</button>
+          <span id="updState" class="test-out"></span>
+        </div>
+        <p class="row-note">当前版本 <code id="updCur">—</code>。检查只是读取 GitHub 上的公开版本号，不会上传任何东西；发现新版本会打开 Release 页面，由你自己决定要不要下载安装。</p>
       </fieldset>
       <fieldset>
         <legend>长期记忆</legend>
@@ -14007,10 +14022,13 @@ var LGSN = (() => {
     // 只给真正「浮在半空、背后是极光或画面」的面挂引擎：
     // 对话框、模型搜索、区域选择、右键菜单。输入框 / 侧栏 / 右栏交给
     // CSS 玻璃（backdrop-filter 直接模糊真实内容，比快照便宜一个数量级）。
-    ['.dialog', { material: 'tinted', tint: 0.55 }],
-    ['.mdl-pop', { material: 'tinted', tint: 0.55 }],
-    ['.zone-pop', { material: 'tinted', tint: 0.55 }],
-    ['.op-menu', { material: 'tinted', tint: 0.55 }],
+    // overflow:false：这四个浮层在液态下都有 20px 圆角，宿主必须保持
+    // overflow:hidden 才能把标题黑带 / 条纹 / 画布那圈斜面裁进圆角里。
+    // 以前默认把它改成 visible，结果直角全露在外面，还多出一圈发白的边。
+    ['.dialog', { material: 'tinted', tint: 0.55, overflow: false }],
+    ['.mdl-pop', { material: 'tinted', tint: 0.55, overflow: false }],
+    ['.zone-pop', { material: 'tinted', tint: 0.55, overflow: false }],
+    ['.op-menu', { material: 'tinted', tint: 0.55, overflow: false }],
   ];
 
   const views = new Set();
@@ -16147,6 +16165,11 @@ var LGSN = (() => {
     f.elements.glass.value = ['solid', 'fluid', 'liquid'].includes(c.glass) ? c.glass : 'fluid';
     f.elements.closeAction.value = ['tray', 'quit'].includes(c.closeAction) ? c.closeAction : 'ask';
     f.elements.backgroundRun.checked = c.backgroundRun !== false;
+    f.elements.autoUpdate.checked = c.autoUpdate !== false;
+    $('updCur').textContent = 'v' + ((state.info && state.info.version) || '?');
+    $('updState').textContent = '';
+    $('updOpen').hidden = true;
+    $('updOpen').dataset.url = '';
     f.elements.bootSound.checked = c.bootSound !== false;
     f.elements.score.value = c.score === 'ambient' ? 'ambient' : 'lifeline';
     f.elements.soundVolume.value = c.soundVolume != null ? c.soundVolume : 70;
@@ -16166,6 +16189,7 @@ var LGSN = (() => {
     p.bootAnimation = f.elements.bootAnimation.checked;
     p.bootSound = f.elements.bootSound.checked;
     p.backgroundRun = f.elements.backgroundRun.checked;
+    p.autoUpdate = f.elements.autoUpdate.checked;
     p.closeAction = ['tray', 'quit'].includes(f.elements.closeAction.value) ? f.elements.closeAction.value : 'ask';
     p.soundVolume = parseInt(f.elements.soundVolume.value, 10);
     p.score = f.elements.score.value === 'ambient' ? 'ambient' : 'lifeline';
@@ -16179,6 +16203,48 @@ var LGSN = (() => {
     applyFx();
     renderHud();
     renderModelBtn();
+  }
+
+  // 发现新版本：借权限申请那套弹窗问一句。只打开 Release 页面，不自动下载、不自动安装。
+  function promptUpdate(info) {
+    if (!info || !info.hasUpdate) return;
+    $('reqTitle').textContent = '发现新版本 v' + info.latest;
+    $('reqSub').textContent = 'Update available';
+    const body = $('reqBody');
+    body.innerHTML = '';
+    const lead = document.createElement('p');
+    lead.className = 'why';
+    lead.textContent = '当前版本 v' + info.current + '，GitHub 上已发布 v' + info.latest + '。';
+    body.appendChild(lead);
+    const notes = String(info.notes || '').split(/\r?\n/)
+      .map((s) => s.trim()).filter((s) => s && !/^#{1,6}\s/.test(s)).slice(0, 10);
+    if (notes.length) {
+      const ul = document.createElement('ul');
+      ul.className = 'upd-notes';
+      for (const n of notes) {
+        const li = document.createElement('li');
+        li.textContent = n.replace(/^[-*]\s*/, '');
+        ul.appendChild(li);
+      }
+      body.appendChild(ul);
+    }
+    const btns = $('reqBtns');
+    btns.innerHTML = '';
+    const later = document.createElement('button');
+    later.className = 'btn-deny';
+    later.textContent = '稍后';
+    later.onclick = () => { $('reqLayer').hidden = true; };
+    const go = document.createElement('button');
+    go.className = 'btn-exec sm';
+    go.innerHTML = '<span><b>前往下载</b><small>Open</small></span>';
+    go.onclick = async () => {
+      $('reqLayer').hidden = true;
+      const r = await api.update.open(info.url);
+      if (!r || !r.ok) toast('打不开浏览器，请手动访问 ' + info.url, 6000);
+    };
+    btns.append(later, go);
+    $('reqLayer').hidden = false;
+    setTimeout(() => go.focus(), 30);
   }
 
   async function renderMemory() {
@@ -17509,6 +17575,7 @@ var LGSN = (() => {
     // 主进程那边改了关闭方式（托盘菜单 / 关窗时勾了「记住」）就同步到设置里
     if (api.app && api.app.onPolicy) api.app.onPolicy((p) => { if (p && state.config) state.config.closeAction = p.closeAction; });
     if (api.app && api.app.onToast) api.app.onToast((t) => toast(t, 2600));
+    if (api.update && api.update.onAvailable) api.update.onAvailable((info) => promptUpdate(info));
     $('winMin').onclick = () => api.win.minimize();
     $('winMax').onclick = () => api.win.toggleMax();
     $('winClose').onclick = () => api.win.close();
@@ -17563,6 +17630,30 @@ var LGSN = (() => {
     };
     $('soundOpen').onclick = () => api.app.openSounds && api.app.openSounds();
     $('pickDefaultCwd').onclick = async () => { const p = await api.fs.pickFolder(); if (p) $('setForm').elements.defaultCwd.value = p; };
+    $('updCheck').onclick = async () => {
+      const btn = $('updCheck');
+      btn.disabled = true;
+      $('updState').textContent = '检查中……';
+      $('updOpen').hidden = true;
+      try {
+        const r = await api.update.check();
+        if (!r || !r.ok) {
+          $('updState').textContent = '检查失败：' + ((r && r.error) || '未知错误');
+        } else if (r.hasUpdate) {
+          $('updState').textContent = '有新版本 v' + r.latest;
+          $('updOpen').dataset.url = r.url;
+          $('updOpen').hidden = false;
+        } else {
+          $('updState').textContent = '已是最新版本（v' + r.current + '）';
+        }
+      } finally {
+        btn.disabled = false;
+      }
+    };
+    $('updOpen').onclick = () => {
+      const url = $('updOpen').dataset.url;
+      if (url) api.update.open(url);
+    };
     $('setForm').addEventListener('submit', (e) => { e.preventDefault(); saveSettings(); });
 
     $('composer').addEventListener('submit', (e) => { e.preventDefault(); send($('input').value); });

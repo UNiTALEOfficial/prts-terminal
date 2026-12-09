@@ -364,6 +364,8 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .req .tool-line .t-tag { font-family: var(--f-latin); font-size: 11px; font-weight: 700; letter-spacing: .08em; padding: 1px 8px; background: var(--amber); color: #14140f; }
 .req .tool-line b { font-size: 15px; }
 .req .why { color: var(--bone-2); font-size: 13px; margin: 0 0 10px; }
+.upd-notes { margin: 4px 0 0; padding-left: 18px; color: var(--bone-2); font-size: 12.5px; line-height: 1.65; }
+.upd-notes li { margin: 2px 0; }
 .req pre { margin: 0; background: var(--code-bg); border: 1px solid var(--line); padding: 10px 12px; font: 12px/1.55 var(--f-mono); white-space: pre-wrap; word-break: break-all; max-height: 46vh; overflow: auto; color: var(--bone-2); }
 .btn-deny { padding: 6px 16px; border: 1px solid var(--line); color: var(--bone-2); }
 .btn-deny:hover { border-color: var(--red); color: #ffb3ad; }

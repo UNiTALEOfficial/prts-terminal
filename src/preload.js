@@ -29,6 +29,11 @@ contextBridge.exposeInMainWorld('prts', {
     get: () => inv('config:get'),
     set: (patch) => inv('config:set', patch)
   },
+  update: {
+    check: () => inv('update:check'),
+    open: (url) => inv('update:open', url),
+    onAvailable: (cb) => ipcRenderer.on('update:available', (_e, info) => cb(info))
+  },
   providers: {
     save: (d) => inv('providers:save', d),
     remove: (id) => inv('providers:remove', id),

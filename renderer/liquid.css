@@ -487,6 +487,9 @@ body.ark-ui[data-fx="normal"][data-glass="liquid"] .composer {
 /* ---------- 大容器：补齐圆角并裁切子元素 ---------- */
 /* .dialog 本身不滚动（滚动的是内部的 .dlg-body），裁切只影响条纹/标题带 */
 body[data-glass="liquid"] .dialog { overflow: hidden; }
+/* 模型 / 区域弹层、右键菜单同样要裁进 20px 圆角，否则标题带与条纹的直角会露出来 */
+body[data-glass="liquid"] .mdl-pop,
+body[data-glass="liquid"] .zone-pop { overflow: hidden; }
 /* 裁掉底部信号条在圆角外的方角；stage-head 本身不滚动 */
 body[data-glass="liquid"] .stage-head { overflow: hidden; }
 body[data-glass="liquid"] .op-menu { overflow: hidden; }

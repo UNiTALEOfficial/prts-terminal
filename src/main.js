@@ -6,6 +6,7 @@ const { execFileSync } = require('child_process');
 const store = require('./store');
 const agent = require('./agent');
 const detect = require('./detect');
+const updatecheck = require('./updatecheck');
 const { buildCtxMenu } = require('./ctxmenu');
 
 // 启用 GPU 加速（部分显卡被 Chromium 列入黑名单时会退回软件渲染，导致动画卡顿）
@@ -64,6 +65,7 @@ function bootMusic() {
 }
 
 let win = null;
+let updatePrompted = false;      // 本次运行只自动提醒一次，重载页面不再弹第二次
 
 // ---------- 关窗策略：直接退出 / 收进托盘继续跑 ----------
 // 原创：点 × 就把整棵进程树连同内核一起杀掉。作战跑到一半手滑关掉窗口，那条记录
@@ -288,6 +290,18 @@ function createWindow() {
   win.removeMenu();
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   win.once('ready-to-show', () => win.show());
+  // 每次打开都静默问一下 GitHub 有没有新版本（设置里可以关掉）。
+  // 延后几秒，别跟启动动画、会话加载抢带宽；断网或接口报错一律静默处理。
+  win.webContents.once('did-finish-load', () => {
+    setTimeout(async () => {
+      if (updatePrompted || !win || win.isDestroyed()) return;
+      try { if (store.getPublicConfig().autoUpdate === false) return; } catch { return; }
+      const info = await updatecheck.check();
+      if (!info.ok || !info.hasUpdate || !win || win.isDestroyed()) return;
+      updatePrompted = true;
+      win.webContents.send('update:available', info);
+    }, 5000);
+  });
   // 关窗交给拦截器：收进托盘要拦下默认的 close，真退出放行
   win.on('close', (e) => { if (interceptClose()) e.preventDefault(); });
   win.on('show', () => {
@@ -557,6 +571,12 @@ ipcMain.handle('app:info', () => ({
   bootMusic: bootMusic()
 }));
 ipcMain.handle('sounds:open', () => shell.openPath(soundsDir()));
+
+// ---------- 联网检查更新 ----------
+// 只读 GitHub 的公开 Release 接口，不上传、不改动任何东西。
+ipcMain.handle('update:check', () => updatecheck.check());
+ipcMain.handle('update:open', (_e, url) => updatecheck.openPage(url));
+
 
 // ---------- 长期记忆 ----------
 ipcMain.handle('memory:info', () => store.memoryInfo());

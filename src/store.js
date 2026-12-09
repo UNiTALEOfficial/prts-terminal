@@ -43,7 +43,8 @@ const DEFAULTS = {
   scheme: 'amber',          // 信号色：amber 琥珀 | crimson 赤红 | abyss 青蓝 | mono 素白
   effort: 'auto',            // 推理强度：auto | off | low | medium | high | xhigh | max
   closeAction: 'ask',        // 点 × 时：ask 每次询问 | tray 收进托盘后台运行 | quit 直接退出
-  backgroundRun: true        // 收进托盘时作战继续跑，结束时用系统通知提醒
+  backgroundRun: true,       // 收进托盘时作战继续跑，结束时用系统通知提醒
+  autoUpdate: true           // 每次打开时静默检查 GitHub 上的新版本
 };
 
 const dir = () => app.getPath('userData');
@@ -201,7 +202,7 @@ function getPublicConfig() {
   };
 }
 
-const SIMPLE_KEYS = ['fastModel', 'maxThinkingTokens', 'contextWindow', 'permissionMode', 'defaultCwd', 'gitBashPath', 'systemAppend', 'bootAnimation', 'bootSound', 'soundVolume', 'score', 'fx', 'theme', 'scheme', 'glass', 'active', 'effort', 'closeAction', 'backgroundRun'];
+const SIMPLE_KEYS = ['fastModel', 'maxThinkingTokens', 'contextWindow', 'permissionMode', 'defaultCwd', 'gitBashPath', 'systemAppend', 'bootAnimation', 'bootSound', 'soundVolume', 'score', 'fx', 'theme', 'scheme', 'glass', 'active', 'effort', 'closeAction', 'backgroundRun', 'autoUpdate'];
 function setConfig(patch) {
   const c = loadConfigRaw();
   for (const k of SIMPLE_KEYS) if (patch[k] !== undefined) c[k] = patch[k];
@@ -213,6 +214,7 @@ function setConfig(patch) {
   if (!['amber', 'crimson', 'abyss', 'mono'].includes(c.scheme)) c.scheme = 'amber';
   if (!['ask', 'tray', 'quit'].includes(c.closeAction)) c.closeAction = 'ask';
   c.backgroundRun = c.backgroundRun !== false;
+  c.autoUpdate = c.autoUpdate !== false;
   saveRaw(c);
   return getPublicConfig();
 }

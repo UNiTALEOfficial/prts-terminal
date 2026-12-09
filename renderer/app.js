@@ -1708,6 +1708,11 @@
     f.elements.glass.value = ['solid', 'fluid', 'liquid'].includes(c.glass) ? c.glass : 'fluid';
     f.elements.closeAction.value = ['tray', 'quit'].includes(c.closeAction) ? c.closeAction : 'ask';
     f.elements.backgroundRun.checked = c.backgroundRun !== false;
+    f.elements.autoUpdate.checked = c.autoUpdate !== false;
+    $('updCur').textContent = 'v' + ((state.info && state.info.version) || '?');
+    $('updState').textContent = '';
+    $('updOpen').hidden = true;
+    $('updOpen').dataset.url = '';
     f.elements.bootSound.checked = c.bootSound !== false;
     f.elements.score.value = c.score === 'ambient' ? 'ambient' : 'lifeline';
     f.elements.soundVolume.value = c.soundVolume != null ? c.soundVolume : 70;
@@ -1727,6 +1732,7 @@
     p.bootAnimation = f.elements.bootAnimation.checked;
     p.bootSound = f.elements.bootSound.checked;
     p.backgroundRun = f.elements.backgroundRun.checked;
+    p.autoUpdate = f.elements.autoUpdate.checked;
     p.closeAction = ['tray', 'quit'].includes(f.elements.closeAction.value) ? f.elements.closeAction.value : 'ask';
     p.soundVolume = parseInt(f.elements.soundVolume.value, 10);
     p.score = f.elements.score.value === 'ambient' ? 'ambient' : 'lifeline';
@@ -1740,6 +1746,48 @@
     applyFx();
     renderHud();
     renderModelBtn();
+  }
+
+  // 发现新版本：借权限申请那套弹窗问一句。只打开 Release 页面，不自动下载、不自动安装。
+  function promptUpdate(info) {
+    if (!info || !info.hasUpdate) return;
+    $('reqTitle').textContent = '发现新版本 v' + info.latest;
+    $('reqSub').textContent = 'Update available';
+    const body = $('reqBody');
+    body.innerHTML = '';
+    const lead = document.createElement('p');
+    lead.className = 'why';
+    lead.textContent = '当前版本 v' + info.current + '，GitHub 上已发布 v' + info.latest + '。';
+    body.appendChild(lead);
+    const notes = String(info.notes || '').split(/\r?\n/)
+      .map((s) => s.trim()).filter((s) => s && !/^#{1,6}\s/.test(s)).slice(0, 10);
+    if (notes.length) {
+      const ul = document.createElement('ul');
+      ul.className = 'upd-notes';
+      for (const n of notes) {
+        const li = document.createElement('li');
+        li.textContent = n.replace(/^[-*]\s*/, '');
+        ul.appendChild(li);
+      }
+      body.appendChild(ul);
+    }
+    const btns = $('reqBtns');
+    btns.innerHTML = '';
+    const later = document.createElement('button');
+    later.className = 'btn-deny';
+    later.textContent = '稍后';
+    later.onclick = () => { $('reqLayer').hidden = true; };
+    const go = document.createElement('button');
+    go.className = 'btn-exec sm';
+    go.innerHTML = '<span><b>前往下载</b><small>Open</small></span>';
+    go.onclick = async () => {
+      $('reqLayer').hidden = true;
+      const r = await api.update.open(info.url);
+      if (!r || !r.ok) toast('打不开浏览器，请手动访问 ' + info.url, 6000);
+    };
+    btns.append(later, go);
+    $('reqLayer').hidden = false;
+    setTimeout(() => go.focus(), 30);
   }
 
   async function renderMemory() {
@@ -3070,6 +3118,7 @@
     // 主进程那边改了关闭方式（托盘菜单 / 关窗时勾了「记住」）就同步到设置里
     if (api.app && api.app.onPolicy) api.app.onPolicy((p) => { if (p && state.config) state.config.closeAction = p.closeAction; });
     if (api.app && api.app.onToast) api.app.onToast((t) => toast(t, 2600));
+    if (api.update && api.update.onAvailable) api.update.onAvailable((info) => promptUpdate(info));
     $('winMin').onclick = () => api.win.minimize();
     $('winMax').onclick = () => api.win.toggleMax();
     $('winClose').onclick = () => api.win.close();
@@ -3124,6 +3173,30 @@
     };
     $('soundOpen').onclick = () => api.app.openSounds && api.app.openSounds();
     $('pickDefaultCwd').onclick = async () => { const p = await api.fs.pickFolder(); if (p) $('setForm').elements.defaultCwd.value = p; };
+    $('updCheck').onclick = async () => {
+      const btn = $('updCheck');
+      btn.disabled = true;
+      $('updState').textContent = '检查中……';
+      $('updOpen').hidden = true;
+      try {
+        const r = await api.update.check();
+        if (!r || !r.ok) {
+          $('updState').textContent = '检查失败：' + ((r && r.error) || '未知错误');
+        } else if (r.hasUpdate) {
+          $('updState').textContent = '有新版本 v' + r.latest;
+          $('updOpen').dataset.url = r.url;
+          $('updOpen').hidden = false;
+        } else {
+          $('updState').textContent = '已是最新版本（v' + r.current + '）';
+        }
+      } finally {
+        btn.disabled = false;
+      }
+    };
+    $('updOpen').onclick = () => {
+      const url = $('updOpen').dataset.url;
+      if (url) api.update.open(url);
+    };
     $('setForm').addEventListener('submit', (e) => { e.preventDefault(); saveSettings(); });
 
     $('composer').addEventListener('submit', (e) => { e.preventDefault(); send($('input').value); });
