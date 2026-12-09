@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-4.2.10-FFB000?style=flat-square&labelColor=191A1E">
+  <img alt="version" src="https://img.shields.io/badge/version-4.2.11-FFB000?style=flat-square&labelColor=191A1E">
   <img alt="platform" src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-FFB000?style=flat-square&labelColor=191A1E">
   <img alt="electron" src="https://img.shields.io/badge/Electron-desktop-FFB000?style=flat-square&labelColor=191A1E">
   <img alt="node" src="https://img.shields.io/badge/Node.js-%E2%89%A518-FFB000?style=flat-square&labelColor=191A1E">
@@ -135,7 +135,7 @@ Windows 上执行命令要用 Git Bash。自动检测失败时，在设置里填
 - **中舱**：抬头带进度条，四边刻度与 L 角，记录区左侧一条纵向记录轨；底部是指令台，执行中整舱内缩并亮起琥珀警示框。
 - **右舷**：干员档案（星级 / 职业 / 精英化 / 信赖）、理智三读数、缓存命中率、舰桥信使预报、任务目标完成度，以及一张作战许可印章——四档权限可以直接点开切换。
 - **全息仪表层**：网格、扫描带、巡光、雷达、光标准星、数据雨等装饰，随设置里的「界面动效」三档增减；鼠标停下超过 0.9 秒准星会淡出，不挡阅读；落在输入框里换回 I 型光标。
-- **质感**：「流体玻璃」把两栏、标题栏、输入框和弹层做成半透明磨砂，背后两层光雾缓慢漂移；设置里可以切回「制式」的实色硬边。
+- **质感**：三档。「流体玻璃」把两栏、标题栏、输入框和弹层做成半透明磨砂，背后两层光雾缓慢漂移；「液态玻璃」在流体背景上再给指令台、弹层与执行按钮套一层 WebGL 折射透镜（边缘高光、轻微色散、指针光照），扭转输入框能看见背后的字被玻璃弯折；「制式」则是实色硬边。
 
 样式按职责分成五份：`styles.css`（基础版式）、`theme.css`（三色与主题）、`fluid.css`（玻璃质感）、`deck.css`（甲板版式）、`vessel.css`（舰体涂装）。换主题不用碰前两份。
 
@@ -206,6 +206,7 @@ renderer/          PRTS 界面
   styles.css       基础版式
   theme.css        配色、PRTS 装饰层
   fluid.css        流体玻璃
+  glass.js         液态玻璃适配层（engine.js / snapshot.js 为 MIT 授权的 WebGL 引擎，原样打包）
   deck.css         4.0 甲板版式与仪表件
   vessel.css       舰体涂装
   app.js / hud.js / boot.js / sound.js / markdown.js / models.js / mock.js

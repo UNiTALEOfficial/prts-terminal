@@ -80,6 +80,11 @@
     // 再由 vessel.css 的 .fx-lite 把持续动画逐条关掉
     b.classList.toggle('fx-lite', state.config.fx === 'lite');
     b.dataset.glass = state.config.glass === 'solid' ? 'solid' : 'fluid';
+    // 液态玻璃是叠在流体背景上的：背景光雾照旧，关键面板再套一层 WebGL 折射玻璃
+    const liquid = state.config.glass === 'liquid';
+    if (liquid) b.dataset.liquid = '1';
+    else delete b.dataset.liquid;
+    if (window.PRTSGlass) window.PRTSGlass.sync(liquid);
   }
 
   // 光标柔光：移动时跟着走，停下 0.9 秒淡出。
@@ -1698,7 +1703,7 @@
     f.elements.fx.value = ['off', 'normal', 'lite'].includes(c.fx) ? c.fx : 'full';
     f.elements.theme.value = c.theme === 'dark' ? 'dark' : 'light';
     f.elements.scheme.value = ['crimson', 'abyss', 'mono'].includes(c.scheme) ? c.scheme : 'amber';
-    f.elements.glass.value = c.glass === 'solid' ? 'solid' : 'fluid';
+    f.elements.glass.value = ['solid', 'liquid'].includes(c.glass) ? c.glass : 'fluid';
     f.elements.closeAction.value = ['tray', 'quit'].includes(c.closeAction) ? c.closeAction : 'ask';
     f.elements.backgroundRun.checked = c.backgroundRun !== false;
     f.elements.bootSound.checked = c.bootSound !== false;

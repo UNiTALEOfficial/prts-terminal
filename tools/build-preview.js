@@ -2,7 +2,7 @@
 // 用法：node tools/build-preview.js
 // 规则（3.6.0 定下的，改动前先跟旧成品对一遍字节）：
 //   - 三份 CSS 内联成一个 <style>，源文件之间空一行
-//   - 九个 JS 内联成一个 <script>，放在原第一个 <script> 的位置，同样空一行
+//   - 十二个 JS（含液态玻璃引擎）内联成一个 <script>，放在原第一个 <script> 的位置，同样空一行
 //   - 标志图转成 data: URI 塞在 <head> 最前面（同目录没有 assets/）
 //   - CSP 放开 'unsafe-inline'，否则内联脚本会被拦掉
 // 统一按 LF 输出：源文件里有 CRLF 的（mock.js / fx.js）成品里也是 LF。
@@ -12,7 +12,7 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');
 const R = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8').replace(/\r\n/g, '\n');
 
-const JS = ['models.js', 'markdown.js', 'mock.js', 'fx.js', 'sound.js', 'hud.js', 'boot.js', 'persist.js', 'app.js'];
+const JS = ['models.js', 'markdown.js', 'mock.js', 'fx.js', 'sound.js', 'hud.js', 'boot.js', 'persist.js', 'engine.js', 'snapshot.js', 'glass.js', 'app.js'];
 
 let html = R('renderer/index.html');
 const logo = fs.readFileSync(path.join(ROOT, 'renderer/assets/logo.png')).toString('base64');
