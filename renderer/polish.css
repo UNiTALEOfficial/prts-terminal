@@ -1,0 +1,152 @@
+/* =========================================================
+   PRTS 精修（polish）
+   ---------------------------------------------------------
+   4.2.19 起的收尾层：不改结构、不加新组件，只把几处「能用但不够
+   讲究」的地方往设计稿的方向推一格。放在 liquid.css 之后加载，
+   所以这里的同特异性规则会覆盖前面的分层。
+
+   三条自我约束：
+   1. 不碰 4.2.17 调好的材质与阴影（液态玻璃的边光已经足够）。
+   2. 只在 ark-ui 作用域内改，老界面与设置页不受影响。
+   3. 每一处都用现有 token，不新增颜色常量，切配色时自动跟随。
+   ========================================================= */
+
+/* ============ 1. 三栏比例：让纸面拿到更多宽度 ============
+   原来 1480 宽下左右各 272 / 306，中栏只剩 902；按视口给一条
+   clamp，中栏在 1400–1600 这一段能多出 40–60px，书页感更强。
+   1400 以下是 vessel.css 自己的窄屏断点，这里不越权。 */
+@media (min-width: 1401px) {
+  body.ark-ui .shell {
+    grid-template-columns:
+      clamp(248px, 17.4vw, 272px)
+      minmax(0, 1fr)
+      clamp(272px, 19vw, 306px);
+  }
+}
+
+/* ============ 2. 作战记录选中行：竖轨代替整块琥珀 ============
+   赤色 / 深海 / 液态三个版本早就是「机箱底 + 一道竖轨」，
+   只有琥珀色还留着一整块实心信号色，压在左舷像贴了张色卡，
+   和顶栏的品牌板抢注意力。这里补齐，四种质感同一个语法。 */
+body.ark-ui[data-scheme="amber"]:not([data-glass="liquid"]) .sidebar .op-item.active {
+  background:
+    linear-gradient(90deg,
+      rgba(var(--amber-rgb), .16) 0%,
+      rgba(var(--amber-rgb), .055) 58%,
+      rgba(var(--amber-rgb), 0) 100%);
+  color: var(--bone);
+  box-shadow: inset 3px 0 0 var(--amber) !important;
+}
+body.ark-ui[data-scheme="amber"]:not([data-glass="liquid"]) .sidebar .op-item.active:hover {
+  background:
+    linear-gradient(90deg,
+      rgba(var(--amber-rgb), .21) 0%,
+      rgba(var(--amber-rgb), .08) 58%,
+      rgba(var(--amber-rgb), .02) 100%);
+}
+/* 原来配的是琥珀底 + 黑字；底变深了，字要跟着换回亮色 */
+body.ark-ui[data-scheme="amber"]:not([data-glass="liquid"]) .sidebar .op-item.active .t { color: var(--bone); }
+body.ark-ui[data-scheme="amber"]:not([data-glass="liquid"]) .sidebar .op-item.active .when { color: var(--bone-3); }
+body.ark-ui[data-scheme="amber"]:not([data-glass="liquid"]) .sidebar .op-item.active .code { color: var(--amber-ink) !important; }
+body.ark-ui[data-scheme="amber"]:not([data-glass="liquid"]) .sidebar .op-item.active .more { color: var(--bone-3); }
+body.ark-ui[data-scheme="amber"]:not([data-glass="liquid"]) .sidebar .op-item.active::before { color: var(--amber); opacity: .30; }
+body.ark-ui[data-scheme="amber"]:not([data-glass="liquid"]) .sidebar .op-item.active .zone-tag {
+  color: var(--bone-2);
+  background: rgba(var(--amber-rgb), .12);
+  border-left-color: var(--amber);
+}
+
+/* ============ 3. 右舷编号牌：只有「当前干员」是实心 ============
+   四张卡四个实心琥珀方块，信号色在右栏铺得有点满。
+   干员卡是这一栏的主角，保留实心；其余改成 1px 描边 + 琥珀数字，
+   从上到下的层级读起来是「01 实、02–04 虚」。 */
+body.ark-ui .hud-card:not(.operator) .sec-h b::before {
+  background: transparent;
+  color: var(--amber);
+  box-shadow: inset 0 0 0 1px rgba(var(--amber-rgb), .52);
+}
+/* 描边牌的 8px 数字在透明底上会显得偏轻，往亮一档 */
+body.ark-ui .hud-card:not(.operator) .sec-h b::before { color: var(--amber-ink); }
+
+/* ============ 4. 入场页：让四颗 chip 成为一块矩阵 ============
+   原来是 flex 自动换行，四颗宽度各不相同，第二行短一截。
+   改成两列等宽，左边对齐，读起来像一张指令菜单而不是四个按钮。 */
+body.ark-ui .empty-chips {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  width: min(620px, 100%);
+}
+@media (max-width: 860px) {
+  body.ark-ui .empty-chips { grid-template-columns: minmax(0, 1fr); }
+}
+/* 问候语是整页的视觉落点，20px 在 1480 宽下轻了一点 */
+body.ark-ui .empty-line {
+  font-size: 22px;
+  letter-spacing: .012em;
+  margin-bottom: 10px;
+}
+/* chip 内边距给足，两列并排时文字与边框不贴 */
+body.ark-ui .chip { padding: 8px 13px; line-height: 1.45; }
+
+/* ============ 5. 正文表格：终端横线账本 ============
+   原来横竖都是线、表头还铺一块底色，放进对话框里像网页表格。
+   去掉竖线、表头透明、只留上下两条粗线 + 行间发丝线，
+   和右舷那些读数表、底部遥测条的「横线即数据」是同一套语法。 */
+body.ark-ui .md table {
+  border-top: 1px solid var(--bone-3);
+  border-bottom: 1px solid var(--bone-3);
+  margin: .2em 0 1em;
+}
+body.ark-ui .md th,
+body.ark-ui .md td {
+  border: 0;
+  border-bottom: 1px solid var(--line-soft);
+  padding: 7px 16px 7px 0;
+  vertical-align: baseline;
+}
+body.ark-ui .md th {
+  background: transparent;
+  color: var(--bone-3);
+  font-family: var(--f-latin), var(--f-cn);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .13em;
+  text-transform: uppercase;
+}
+body.ark-ui .md td { font-size: 13.5px; }
+body.ark-ui .md tr:last-child td { border-bottom: 0; }
+/* 最后一列/最后一格不留右边距，右缘对齐 */
+body.ark-ui .md th:last-child,
+body.ark-ui .md td:last-child { padding-right: 0; }
+
+/* ============ 6. 代码块：左侧一道「命令行」竖标 ============
+   保留深色底与 BASH 角标，只加一条 2px 的琥珀竖线，
+   扫视时能一眼区分「可执行的命令」和「普通引用块」。 */
+body.ark-ui .md pre {
+  border-color: var(--line-soft);
+  border-left: 2px solid rgba(var(--amber-rgb), .42);
+}
+body.ark-ui .md pre code { font-size: 12.5px; line-height: 1.62; }
+
+/* ============ 7. 素白配色：极光去紫 ============
+   素白是「黑白 + 一档灰」的配色，底下的紫/粉两团极光却一直在，
+   整个界面透着不属于它的冷紫。换成中性冷灰，只留亮度层次。 */
+body[data-scheme="mono"][data-glass="liquid"][data-theme="dark"]::before {
+  background:
+    radial-gradient(40% 46% at 20% 22%, rgba(255, 255, 255, .12), transparent 68%),
+    radial-gradient(36% 42% at 82% 14%, rgba(186, 196, 206, .16), transparent 70%),
+    radial-gradient(52% 54% at 68% 92%, rgba(132, 140, 152, .12), transparent 72%),
+    radial-gradient(30% 36% at 8% 84%, rgba(255, 255, 255, .05), transparent 70%);
+}
+body[data-scheme="mono"][data-glass="liquid"][data-theme="light"]::before {
+  background:
+    linear-gradient(118deg,
+      rgba(20, 20, 15, .05) 0%,
+      rgba(120, 130, 140, .07) 34%,
+      rgba(90, 98, 108, .08) 68%,
+      rgba(20, 20, 15, .04) 100%),
+    radial-gradient(24% 28% at 72% 62%, rgba(20, 20, 15, .07), transparent 70%),
+    radial-gradient(22% 26% at 28% 70%, rgba(150, 158, 168, .09), transparent 70%),
+    radial-gradient(16% 20% at 52% 10%, rgba(20, 20, 15, .05), transparent 70%);
+}
