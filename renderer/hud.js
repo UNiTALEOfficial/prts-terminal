@@ -27,6 +27,7 @@
   let unitSig = '';
   let unitSid = null;
   let unitRows = [];
+  let unitOpen = false;      // 子干员卡默认收起，点标题原地展开
   const unitEls = new Map();
 
   const $ = (id) => document.getElementById(id);
@@ -463,14 +464,25 @@
   }
 
   function updateUnitMeta(rows) {
-    const c = $('unitCount'), bar = $('unitBar');
+    const c = $('unitCount'), bar = $('unitBar'), sum = $('unitSum');
     if (!c) return;
     const run = rows.filter((r) => r.st === 'run' || r.st === 'wait').length;
     const done = rows.filter((r) => r.st === 'ok').length;
-    c.textContent = !rows.length ? '0 名'
+    const bad = rows.filter((r) => r.st === 'err' || r.st === 'stale').length;
+    const txt = !rows.length ? '0 名'
       : run ? '运行 ' + run + ' / 共 ' + rows.length
-      : '完成 ' + done + ' / 共 ' + rows.length;
+      : '完成 ' + done + ' / 共 ' + rows.length + (bad ? ' · ' + bad + ' 中断' : '');
+    c.textContent = txt;
+    if (sum) setText(sum, rows.length ? txt : '');
     if (bar) bar.style.transform = 'scaleX(' + (rows.length ? done / rows.length : 0) + ')';
+  }
+
+  // 收起 / 展开：收着时只留标题与一行读数，点标题切换（点某条子干员才开抽屉）
+  function toggleUnitCard(card) {
+    unitOpen = !card.classList.contains('unit-open');
+    card.classList.toggle('unit-open', unitOpen);
+    card.setAttribute('aria-expanded', unitOpen ? 'true' : 'false');
+    if (unitOpen) pulse(card);
   }
 
   function cardUnits() {
@@ -513,6 +525,9 @@
     const sid = cur ? cur.id : '';
     if (unitSid !== sid) {
       unitSid = sid;
+      unitOpen = false;   // 换作战回到收起态
+      const uc = $('unitCard');
+      if (uc) uc.classList.remove('unit-open');
       if (drawer && drawer.name === 'units') closeDrawer();
     }
     const sig = rows.map((r) => [r.id, r.st, r.name, r.type, r.count, r.errs,
@@ -523,6 +538,7 @@
     const card = $('unitCard'), list = $('unitList');
     if (!card || !list) return;
     card.hidden = rows.length === 0;
+    card.classList.toggle('unit-open', unitOpen);
     const alive = new Set();
     const frag = document.createDocumentFragment();
     rows.forEach((r, i) => {
@@ -694,6 +710,18 @@
         }
         // 示波器自己管点击（切通道），不展开干员档案
         if (t.closest('.op-wave')) { return; }
+        // 子干员卡：默认收起，点标题原地展开；展开后点某一条子干员才开抽屉
+        if (cfg.name === 'units') {
+          if (t.closest('.unit-row') && card.classList.contains('unit-open')) {
+            e.stopPropagation();
+            openCard('units');
+            return;
+          }
+          e.stopPropagation();
+          tap('soft');
+          toggleUnitCard(card);
+          return;
+        }
         // 理智 / 雷达 / 浓度这些细部优先
         if (t.closest('#sanNow')) { e.stopPropagation(); sanityRefill(t); return; }
         if (t.closest('.br-radar')) { e.stopPropagation(); radarSweep(); return; }

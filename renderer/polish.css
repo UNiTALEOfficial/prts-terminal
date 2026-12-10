@@ -585,3 +585,28 @@ body.ark-ui .hud .sanity-num .san-den {
   letter-spacing: .04em;
 }
 body.ark-ui .hud .sanity:has(#sanBar.unknown) .san-unit { display: none; }
+
+/* ---------- 9.12 子干员卡收起态 ---------- */
+/* 默认只占一行：标题 + 「运行 1 / 共 2」；点标题原地展开条目，换作战自动收回。 */
+.unit-card .sec-h .u-sum {
+  margin-left: 9px;
+  padding-left: 9px;
+  border-left: 1px solid var(--line-soft);
+  color: var(--bone-3);
+  font: 500 8.5px/1 var(--f-ui);
+  letter-spacing: .04em;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+body.ark-ui .hud .unit-card:not(.unit-open) .sec-h {
+  margin-bottom: 0;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.unit-card:not(.unit-open) #unitList,
+.unit-card:not(.unit-open) .unit-meta,
+body.ark-ui .hud .unit-card:not(.unit-open) #unitList,
+body.ark-ui .hud .unit-card:not(.unit-open) .unit-meta { display: none !important; }
+.unit-card.unit-open .hud-more,
+.unit-card:hover .hud-more { color: var(--amber); opacity: 1; }
+.unit-card.unit-open .hud-more { transform: rotate(90deg); }
