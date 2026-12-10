@@ -212,7 +212,7 @@
     LS: ['SCAN', '列出目录', (i) => i.path],
     WebSearch: ['NET', '联网检索', (i) => i.query],
     WebFetch: ['NET', '抓取网页', (i) => i.url],
-    TodoWrite: ['PLAN', '更新任务目标', (i) => (i.todos ? i.todos.length + ' 项目标' : '')],
+    TodoWrite: ['PLAN', '更新任务目标', (i) => (i.todos ? i.todos.length + ' 个目标' : '')],
     Task: ['UNIT', '派遣子干员', (i) => i.description || i.subagent_type],
     Agent: ['UNIT', '派遣子干员', (i) => i.description || i.subagent_type],
     ExitPlanMode: ['PLAN', '提交作战计划', () => '等待博士审批'],
@@ -237,6 +237,62 @@
   }
   function shortJson(o) {
     try { const s = JSON.stringify(o); return s && s.length > 140 ? s.slice(0, 140) + '…' : s || ''; } catch { return ''; }
+  }
+  // 右栏「子干员」的数据源：从当前作战的消息模型里收集 Task/Agent 块。
+  // 子调用挂在父块的 children 上，状态与耗时都从块本身读，不依赖对话区 DOM。
+  const UNIT_TOOL = new Set(['Task', 'Agent']);
+  function collectUnits(s) {
+    if (!s) return [];
+    // 只有这一条作战真有内核 run 在跑，「运行中」才成立；重启后遗留的
+    // status:'run' 是「已中断」，不能一直转圈。
+    const live = state.runBySession.has(s.id);
+    const out = [];
+    const seen = new Set();
+    const walk = (b) => {
+      if (!b || b.type !== 'tool') return;
+      if (UNIT_TOOL.has(b.name) && !seen.has(b.id)) {
+        seen.add(b.id);
+        const kids = (b.children || []).filter((c) => c && c.type === 'tool');
+        const waiting = kids.some((c) => c.status === 'wait');
+        let st;
+        if (b.status === 'err') st = 'err';
+        else if (waiting) st = 'wait';
+        else if (b.status === 'run') st = live ? 'run' : 'stale';
+        else st = 'ok';
+        const inp = b.input || {};
+        const last = kids[kids.length - 1];
+        let lastTag = '', lastSum = '';
+        if (last) { const m = toolMeta(last.name, last.input); lastTag = m.tag; lastSum = m.sum; }
+        out.push({
+          id: b.id,
+          no: out.length + 1,
+          name: inp.description || inp.subagent_type || toolMeta(b.name, inp).label,
+          type: inp.subagent_type || '',
+          st,
+          count: kids.length,
+          errs: kids.filter((c) => c.status === 'err').length,
+          legacy: !Array.isArray(b.children) && !b.t0 && b.status !== 'run',
+          t0: b.t0 || 0,
+          t1: b.t1 || 0,
+          lastTag,
+          lastSum,
+          // 抽屉只留最近 6 条，够看「它在做什么」，不把整段铺进右栏
+          calls: kids.slice(-6).map((c) => ({ id: c.id, name: c.name, input: c.input, status: c.status }))
+        });
+      }
+      // 子代理内部还可能再派遣子代理
+      for (const c of b.children || []) walk(c);
+    };
+    for (const it of s.items || []) {
+      if (it.kind !== 'ai') continue;
+      for (const b of it.blocks || []) walk(b);
+    }
+    return out;
+  }
+  function refreshUnits(s) {
+    if (s && s.id === state.activeId && window.PRTSHud && window.PRTSHud.syncUnits) {
+      try { window.PRTSHud.syncUnits(); } catch { /* 面板还没起来 */ }
+    }
   }
   function resultText(content) {
     if (content == null) return '';
@@ -315,7 +371,7 @@
     return [b.type, b.status || '', b.open ? 1 : 0, b.err ? 1 : 0,
       b.text ? b.text.length : 0, b.text ? b.text.slice(-24) : '',
       b.result != null ? b.result.length : -1, b.partial ? b.partial.length : -1,
-      b.children ? b.children.length : 0].join('\u0001');
+      b.children ? b.children.map((c) => (c.status || '') + (c.result ? c.result.length : 0)).join('') : 0].join('\u0001');
   }
   // 流式增量更新：只重画从第一个变化处往后的块，前面已经画好的文本和工具卡原样保留。
   // 以前每 66ms 整条消息重建一次：长回答时 CPU 满载、滚动位置乱跳、正在选的文字会消失。
@@ -479,6 +535,7 @@
     const m = toolMeta(b.name, b.input);
     const d = document.createElement('details');
     d.className = 'tool ' + (b.status || 'run') + (m.tag === 'UNIT' ? ' sub' : '');
+    d.dataset.tool = b.id;
     if (b.open) d.open = true;
     const st = b.status === 'ok' ? '完成' : b.status === 'err' ? (b.denied ? '已驳回' : '失败') : b.status === 'wait' ? '待批准' : '执行中';
     d.innerHTML = '<summary><span class="t-tag">' + m.tag + '</span><span class="t-name">' + esc(m.label) + '</span>' +
@@ -641,6 +698,39 @@
     lastExpandAt = performance.now();
   }
   let lastExpandAt = 0;
+  // 从右栏子干员抽屉跳回对话区对应的工具行。只滚 .feed 自己，
+  // 不用 scrollIntoView（那会顺带惊动别的滚动容器）。
+  function jumpToTool(toolId) {
+    const s = active();
+    if (!s || !toolId) return false;
+    let item = null;
+    for (const it of s.items) {
+      if (it.kind !== 'ai') continue;
+      if ((it.blocks || []).some((b) => b.id === toolId || (b.children || []).some((c) => c.id === toolId))) { item = it; break; }
+    }
+    if (!item) return false;
+    // 这条消息被窗口化收掉了：按预算逐段展开到它回来
+    let guard = 0;
+    while (elOf.get(item) == null && (winStart.get(s.id) || 0) > 0 && guard++ < 40) expandEarlier(s);
+    const host = elOf.get(item);
+    if (!host) return false;
+    const id = (window.CSS && CSS.escape) ? CSS.escape(toolId) : String(toolId).replace(/["\\]/g, '\\$&');
+    const node = host.querySelector('[data-tool="' + id + '"]');
+    if (!node) return false;
+    // 折叠着的父级 Task 先展开，否则子调用在视口里看不到
+    for (let p = node.parentElement; p && p !== host; p = p.parentElement) {
+      if (p.tagName === 'DETAILS') p.open = true;
+    }
+    const feed = $('feed');
+    const r = node.getBoundingClientRect(), f = feed.getBoundingClientRect();
+    feed.scrollTop += (r.top - f.top) - Math.max(80, f.height * 0.32);
+    node.classList.remove('jump-hit');
+    void node.offsetWidth;
+    node.classList.add('jump-hit');
+    setTimeout(() => node.classList.remove('jump-hit'), 1500);
+    return true;
+  }
+
   // 把当前这条作战的节点搬进 fragment 存起来。
   // 归属要单独记：openSession 是先改 activeId 再 renderAll 的，那时候 feed 里
   // 装的还是上一条作战，用 activeId 会存错人。
@@ -1080,7 +1170,7 @@
     $('sanNote').textContent = !h.ctxKnown
       ? '这条作战是旧版本记的账，没存下上下文占用。再跑一轮就会补上。'
       : h.used
-        ? '已占用 ' + fmtNum(h.used) + ' / ' + fmtNum(h.win) + ' tokens' + (h.over ? '（已超出窗口，下一轮会压缩）' : '') + '。上下文越满，理智越低。'
+        ? '已占用 ' + fmtNum(h.used) + ' / ' + fmtNum(h.win) + ' tokens' + (h.over ? '（已超出窗口，下一轮会压缩）' : '') + '。'
         : '上下文越满，理智越低；耗尽前 PRTS 会自动压缩记忆。';
     FX.countTo($('stIn'), h.u.in || 0, (v) => fmtNum(Math.round(v)));
     FX.countTo($('stOut'), h.u.out || 0, (v) => fmtNum(Math.round(v)));
@@ -1123,6 +1213,9 @@
     $('zoneNote').textContent = locked ? '作战已开始，部署区域已锁定。新建作战可更换。' : 'PRTS 只在这个文件夹内工作。';
     renderZoneBtn();
     renderOperatorBadge(s);
+    if (window.PRTSHud && window.PRTSHud.syncUnits) {
+      try { window.PRTSHud.syncUnits(); } catch { /* 面板还没起来 */ }
+    }
   }
 
   function renderAll() { renderList(); renderHead(); renderHud(); renderFeed(); }
@@ -1393,7 +1486,16 @@
     if (ev.type === 'done') {
       const ai = run.ai;
       ai.live = false;
-      for (const b of ai.blocks) if (b.type === 'tool' && (b.status === 'run' || b.status === 'wait')) { b.status = 'err'; b.result = b.result || '（未完成）'; }
+      const seal = (b) => {
+        if (!b || b.type !== 'tool') return;
+        if (b.status === 'run' || b.status === 'wait') {
+          b.status = 'err';
+          b.result = b.result || '（未完成）';
+          b.t1 = b.t1 || now();
+        }
+        (b.children || []).forEach(seal);
+      };
+      for (const b of ai.blocks) seal(b);
       if (!ai.result) ai.result = { aborted: !!ev.aborted, isError: !!ev.failed, ms: now() - run.started };
       ai.result.stars = rateRun(ai, ev.failed || ai.result.isError, ev.aborted);
       if (s.id === state.activeId && !ev.aborted) showBanner(ai.result.stars ? 'end' : 'fail', s, ai.result.stars);
@@ -1489,10 +1591,10 @@
           if (cb.type === 'text') { b = { type: 'text', text: cb.text || '' }; run.sText = (run.sText || 0) + 1; }
           else if (cb.type === 'thinking') { b = { type: 'thinking', text: cb.thinking || '' }; run.sThink = (run.sThink || 0) + 1; }
           else if (cb.type === 'tool_use' || cb.type === 'server_tool_use') {
-            b = { type: 'tool', id: cb.id, name: cb.name, status: 'run', partial: '' };
+            b = { type: 'tool', id: cb.id, name: cb.name, status: 'run', partial: '', t0: now() };
             run.tools.set(cb.id, b);
           }
-          if (b) { ai.blocks.push(b); run.byIndex.set(e.index, b); markDirty(s, ai); }
+          if (b) { ai.blocks.push(b); run.byIndex.set(e.index, b); markDirty(s, ai); if (UNIT_TOOL.has(b.name)) refreshUnits(s); }
           return;
         }
         if (e.type === 'content_block_delta') {
@@ -1517,12 +1619,13 @@
           parent.children = parent.children || [];
           for (const c of content) {
             if (c.type === 'tool_use') {
-              const b = { type: 'tool', id: c.id, name: c.name, input: c.input, status: 'run' };
+              const b = { type: 'tool', id: c.id, name: c.name, input: c.input, status: 'run', t0: now() };
               parent.children.push(b);
               run.tools.set(c.id, b);
             }
           }
           markDirty(s, ai);
+          refreshUnits(s);
           return;
         }
         // 逐个块判断有没有流式分片。以前用的是「这条消息有没有任何分片」，
@@ -1531,9 +1634,10 @@
         for (const c of content) {
           if (c.type === 'tool_use' || c.type === 'server_tool_use') {
             let b = blockByToolId(run, c.id);
-            if (!b) { b = { type: 'tool', id: c.id, name: c.name, status: 'run' }; ai.blocks.push(b); run.tools.set(c.id, b); }
+            if (!b) { b = { type: 'tool', id: c.id, name: c.name, status: 'run', t0: now() }; ai.blocks.push(b); run.tools.set(c.id, b); }
             b.input = c.input;
             delete b.partial;
+            if (UNIT_TOOL.has(c.name)) refreshUnits(s);
             if (c.name === 'TodoWrite' && c.input && Array.isArray(c.input.todos)) {
               s.todos = c.input.todos;
               if (s.id === state.activeId) renderHud();
@@ -1565,9 +1669,11 @@
           // 一直涨、每次保存都要整份序列化。留 4 倍余量够翻看就行。
           b.result = trunc(resultText(c.content), 32000);
           b.status = c.is_error ? 'err' : 'ok';
+          b.t1 = now();
           if (c.is_error && /驳回|denied|reject/i.test(b.result)) b.denied = true;
         }
         markDirty(s, ai);
+        refreshUnits(s);
         return;
       }
       case 'result': {
@@ -1609,7 +1715,7 @@
   function enqueueRequest(ev, run) {
     if (run) {
       const b = run.tools.get && [...run.tools.values()].reverse().find((x) => x.name === ev.toolName && x.status === 'run');
-      if (b) { b.status = 'wait'; const s = state.cache.get(run.sid); if (s) markDirty(s, run.ai); }
+      if (b) { b.status = 'wait'; const s = state.cache.get(run.sid); if (s) { markDirty(s, run.ai); refreshUnits(s); } }
     }
     state.reqQueue.push(ev);
     if (state.reqQueue.length === 1) showRequest();
@@ -1625,7 +1731,7 @@
     const run = state.runs.get(req.runId);
     if (run) {
       const b = [...run.tools.values()].reverse().find((x) => x.name === req.toolName && x.status === 'wait');
-      if (b) { b.status = 'run'; const s = state.cache.get(run.sid); if (s) markDirty(s, run.ai); }
+      if (b) { b.status = 'run'; const s = state.cache.get(run.sid); if (s) { markDirty(s, run.ai); refreshUnits(s); } }
     }
     state.reqQueue.shift();
     $('reqLayer').hidden = true;
@@ -3108,6 +3214,7 @@
           eta.className = left < 3600000 ? 'warn' : 'ok';
         }
       }
+      if (window.PRTSHud && window.PRTSHud.tickUnits) window.PRTSHud.tickUnits();
     };
     tick(); every(1000, tick);
 
@@ -3116,6 +3223,8 @@
       try {
         window.PRTSHud.init({
           state, active, fmtNum,
+          units: { rows: collectUnits, meta: toolMeta },
+          onJumpFeed: jumpToTool,
           sound: (k) => { if (state.config.bootSound !== false && window.PRTSSound) window.PRTSSound.tap(k); }
         });
       } catch (e) { console.warn('右栏交互初始化失败', e); }

@@ -21,9 +21,24 @@
   let FMT = (v) => String(v);
   let toast = () => {};
 
+  // 子干员：数据由 app.js 从会话模型 s.items 里收集（Task/Agent 块），
+  // 这里只负责把它变成右栏的一张卡。DOM 按 tool id 复用，流式期间只改文字。
+  let UNITS = null;
+  let unitSig = '';
+  let unitSid = null;
+  let unitRows = [];
+  const unitEls = new Map();
+
   const $ = (id) => document.getElementById(id);
   let drawer = null;     // 当前展开的抽屉
   const ESC = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const pad2 = (n) => (n < 10 ? '0' : '') + n;
+  function durText(ms) {
+    const t = Math.max(0, Math.floor((ms || 0) / 1000));
+    const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), sec = t % 60;
+    return h ? h + ':' + pad2(m) + ':' + pad2(sec) : pad2(m) + ':' + pad2(sec);
+  }
+  const ST_TXT = { run: '运行中', wait: '待批准', ok: '完成', err: '失败', stale: '已中断' };
 
   // ---------------- 小工具 ----------------
   function tap(kind) { try { SND(kind || 'soft'); } catch { /* 没声卡 */ } }
@@ -399,12 +414,158 @@
     ].join('');
   }
 
+  // ---------------- 子干员：右栏卡片 ----------------
+  // 一行一个子代理；点卡片开抽屉看最近几次调用。运行中的耗时由 tickUnits
+  // 每秒只改一次文字，不重建 DOM。
+  function buildUnitRow() {
+    const el = document.createElement('li');
+    el.className = 'unit-row';
+    el.innerHTML =
+      '<i class="u-no"></i><div class="u-main">' +
+        '<div class="u-top"><b class="u-name"></b><span class="u-st"><i></i><span></span></span></div>' +
+        '<div class="u-sub"><span class="u-type"></span><span class="u-meta"><b>0</b> 次 · <span class="u-dur">—</span></span></div>' +
+        '<div class="u-act"><i class="u-tag"></i><span></span></div>' +
+      '</div>';
+    return {
+      el,
+      no: el.querySelector('.u-no'),
+      name: el.querySelector('.u-name'),
+      st: el.querySelector('.u-st'),
+      stTxt: el.querySelector('.u-st span'),
+      type: el.querySelector('.u-type'),
+      count: el.querySelector('.u-meta b'),
+      dur: el.querySelector('.u-dur'),
+      tag: el.querySelector('.u-tag'),
+      act: el.querySelector('.u-act span')
+    };
+  }
+
+  function setText(el, v) {
+    const t = String(v == null ? '' : v);
+    if (el && el.textContent !== t) el.textContent = t;
+  }
+
+  function updateUnitRow(e, r, i) {
+    setText(e.no, pad2(i + 1));
+    setText(e.name, r.name);
+    e.name.title = r.name || '';
+    const cls = 'u-st ' + r.st;
+    if (e.st.className !== cls) e.st.className = cls;
+    setText(e.stTxt, ST_TXT[r.st] || r.st);
+    setText(e.type, r.type || '子干员');
+    setText(e.count, r.count);
+    setText(e.tag, r.lastTag || 'UNIT');
+    setText(e.act, r.lastSum || (r.count ? '执行中' : '等待指派'));
+    e.el.dataset.unit = r.id;
+    setText(e.dur, r.st === 'run' || r.st === 'wait'
+      ? durText(Date.now() - (r.t0 || Date.now()))
+      : r.t0 && r.t1 ? durText(r.t1 - r.t0) : '—');
+  }
+
+  function updateUnitMeta(rows) {
+    const c = $('unitCount'), bar = $('unitBar');
+    if (!c) return;
+    const run = rows.filter((r) => r.st === 'run' || r.st === 'wait').length;
+    const done = rows.filter((r) => r.st === 'ok').length;
+    c.textContent = !rows.length ? '0 名'
+      : run ? '运行 ' + run + ' / 共 ' + rows.length
+      : '完成 ' + done + ' / 共 ' + rows.length;
+    if (bar) bar.style.transform = 'scaleX(' + (rows.length ? done / rows.length : 0) + ')';
+  }
+
+  function cardUnits() {
+    if (!unitRows.length) {
+      return [
+        '<div class="hd-head"><b>子干员</b><small>SUB-AGENTS</small><i class="hd-x" data-x>×</i></div>',
+        '<p class="hd-empty">本作战还没有派遣子干员。PRTS 并行调查时会在这里列出。</p>'
+      ].join('');
+    }
+    const secs = unitRows.map((r) => {
+      const calls = (r.calls || []).map((c) => {
+        const m = UNITS && UNITS.meta ? UNITS.meta(c.name, c.input) : { tag: 'TOOL', label: c.name, sum: '' };
+        return '<button type="button" class="hd-call ' + (c.status || 'run') + '" data-jump="' + ESC(c.id) + '">' +
+          '<i>' + ESC(m.tag) + '</i><span>' + ESC(m.label) + '</span>' +
+          '<em>' + ESC(m.sum || '') + '</em><b></b></button>';
+      }).join('');
+      const dur = r.st === 'run' || r.st === 'wait'
+        ? durText(Date.now() - (r.t0 || Date.now()))
+        : r.t0 && r.t1 ? durText(r.t1 - r.t0) : '—';
+      return '<section class="hd-unit" data-unit="' + ESC(r.id) + '">' +
+        '<div class="hd-unit-h"><i class="u-no">' + pad2(r.no) + '</i>' +
+        '<b data-jump="' + ESC(r.id) + '">' + ESC(r.name) + '</b>' +
+        '<small>' + ESC(r.type || 'UNIT') + '</small></div>' +
+        '<div class="hd-kv"><span>状态</span><b class="' + (r.st === 'ok' ? 'ok' : (r.st === 'err' || r.st === 'wait') ? 'bad' : '') + '">' +
+        (ST_TXT[r.st] || r.st) + ' · ' + r.count + ' 次调用' + (r.errs ? ' · ' + r.errs + ' 次失败' : '') + '</b></div>' +
+        '<div class="hd-kv"><span>耗时</span><b class="hd-dur">' + dur + '</b></div>' +
+        (calls ? '<div class="hd-calls">' + calls + '</div>'
+          : '<p class="hd-note">' + (r.legacy ? '旧版本记录没有保存子干员的工具调用明细。' : '子干员还没有发起工具调用。') + '</p>') +
+        '</section>';
+    }).join('');
+    return '<div class="hd-head"><b>子干员调度</b><small>' + unitRows.length + ' UNIT</small><i class="hd-x" data-x>×</i></div>' +
+      '<div class="hd-units">' + secs + '</div>' +
+      '<p class="hd-note">点击调用行可跳回对话中的对应位置。</p>';
+  }
+
+  function syncUnits() {
+    if (!UNITS || !UNITS.rows) return;
+    const cur = s();
+    const rows = cur ? (UNITS.rows(cur) || []) : [];
+    const sid = cur ? cur.id : '';
+    if (unitSid !== sid) {
+      unitSid = sid;
+      if (drawer && drawer.name === 'units') closeDrawer();
+    }
+    const sig = rows.map((r) => [r.id, r.st, r.name, r.type, r.count, r.errs,
+      (r.calls || []).length, r.lastTag, r.lastSum].join('~')).join('|');
+    if (sig === unitSig) { tickUnits(); return; }
+    unitSig = sig;
+    unitRows = rows;
+    const card = $('unitCard'), list = $('unitList');
+    if (!card || !list) return;
+    card.hidden = rows.length === 0;
+    const alive = new Set();
+    const frag = document.createDocumentFragment();
+    rows.forEach((r, i) => {
+      alive.add(r.id);
+      let e = unitEls.get(r.id);
+      if (!e) { e = buildUnitRow(); unitEls.set(r.id, e); }
+      updateUnitRow(e, r, i);
+      frag.appendChild(e.el);
+    });
+    for (const id of [...unitEls.keys()]) if (!alive.has(id)) unitEls.delete(id);
+    list.replaceChildren(frag);
+    updateUnitMeta(rows);
+    if (drawer && drawer.name === 'units') {
+      const box = drawer.el.closest('.hud');
+      const top = box ? box.scrollTop : 0;
+      drawer.el.innerHTML = cardUnits();
+      if (box) box.scrollTop = top;
+    }
+  }
+
+  function tickUnits() {
+    const now = Date.now();
+    for (const r of unitRows) {
+      const e = unitEls.get(r.id);
+      if (e && (r.st === 'run' || r.st === 'wait')) setText(e.dur, durText(now - (r.t0 || now)));
+    }
+    if (drawer && drawer.name === 'units') {
+      qa('.hd-unit', drawer.el).forEach((sec) => {
+        const r = unitRows.find((x) => x.id === sec.dataset.unit);
+        if (!r || (r.st !== 'run' && r.st !== 'wait')) return;
+        const d = sec.querySelector('.hd-dur');
+        if (d) setText(d, durText(now - (r.t0 || now)));
+      });
+    }
+  }
+
   const CARDS = [
     { sel: '.hud-card.operator', name: 'operator', title: '干员档案', build: cardOperator },
     { sel: '.hud-card.sanity-card', name: 'sanity', title: '理智明细', build: cardSanity },
     { sel: '.hud-card.cost-card', name: 'cost', title: '缓存命中', build: cardCost },
     { sel: '.hud-card.bridge-card', name: 'bridge', title: '舰桥遥测', build: cardBridge },
     { sel: '.hud-card.todo-card', name: 'todos', title: '任务目标', build: cardTodos },
+    { sel: '.hud-card.unit-card', name: 'units', title: '子干员', build: cardUnits },
     { sel: '.hud-card.zone-card', name: 'zone', title: '部署区域', build: cardZone },
     { sel: '.hud-card.sanction-card', name: 'sanction', title: '作战许可', build: cardSanction }
   ];
@@ -492,6 +653,13 @@
       const dr = t.closest('.hud-drawer');
       if (dr) {
         if (t.closest('[data-x]')) { e.stopPropagation(); closeDrawer(); tap('soft'); return; }
+        const j = t.closest('[data-jump]');
+        if (j) {
+          e.stopPropagation();
+          tap('soft');
+          try { JUMP(j.dataset.jump); } catch { /* 节点已经被窗口化收掉 */ }
+          return;
+        }
         const act = t.closest('[data-act]');
         if (act) {
           e.stopPropagation();
@@ -601,8 +769,10 @@
     FMT = cfg.fmtNum || FMT;
     JUMP = cfg.onJumpFeed || JUMP;
     toast = cfg.toast || toast;
+    UNITS = cfg.units || null;
     markCards();
     bind();
+    syncUnits();
     setTimeout(hintOnce, 2200);
   }
 
@@ -613,5 +783,5 @@
     if (card) { pulse(card); tap('soft'); }
   }
 
-  window.PRTSHud = { init, openCard, flash, close: closeDrawer, cards: () => CARDS.map((c) => c.name) };
+  window.PRTSHud = { init, openCard, flash, close: closeDrawer, syncUnits, tickUnits, cards: () => CARDS.map((c) => c.name) };
 })();

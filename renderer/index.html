@@ -303,11 +303,18 @@
       </div>
     </section>
 
+    <section class="hud-card unit-card" id="unitCard" hidden>
+      <i class="card-no" aria-hidden="true"></i>
+      <div class="sec-h"><b>子干员</b><small>Unit · 派遣</small></div>
+      <ul id="unitList" class="unit-list"></ul>
+      <div class="unit-meta" aria-hidden="true"><span id="unitCount">0 名</span><div class="meter"><i id="unitBar"></i></div></div>
+    </section>
+
     <section class="hud-card sanity-card">
       <i class="card-no" aria-hidden="true"></i>
       <div class="sec-h"><b>理智</b><small>Sanity · 上下文余量</small></div>
       <div class="sanity">
-        <div class="sanity-num"><span id="sanNow">200</span><small>/ <span id="sanMax">200</span>K</small></div>
+        <div class="sanity-num"><span id="sanNow">200</span><small class="san-unit">K</small><small class="san-den">/ <span id="sanMax">200</span>K</small></div>
         <div class="sanity-bar"><i id="sanBar"></i></div>
         <div class="sanity-note" id="sanNote">上下文越满，理智越低；耗尽前 PRTS 会自动压缩记忆。</div>
         <div class="sanity-meta" aria-hidden="true">

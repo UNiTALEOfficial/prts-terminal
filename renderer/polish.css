@@ -167,3 +167,421 @@ body.ark-ui.entering .stage-head,
 body.ark-ui.entering .composer {
   animation-name: enGlassFade !important;
 }
+
+/* ============ 9. 升格：层级、材质与读数 ============
+   这一层只做「同层级对齐」：不换配色、不加新字体、不引入每帧滤镜。
+   原则有三条 ——
+   · 中文标题不套西文全大写那套 .22em 字距（汉字自带字面间距，拉开就散）
+   · 结构线用 alpha 分档，不用亚像素宽度（Windows 缩放会取整成忽粗忽细）
+   · .shell 内的阴影必须带 !important，theme.css:76 会整条抹掉 */
+
+/* ---------- 9.1 栏目标题：汉字收紧，西文小标保持疏排 ---------- */
+body.ark-ui .sidebar .sec-h b { letter-spacing: .06em; }
+body.ark-ui .sidebar .sec-h small { letter-spacing: .08em; }
+body.ark-ui .hud-card .sec-h b { letter-spacing: .06em; }
+body.ark-ui .hud-card .sec-h small { letter-spacing: .10em; }
+body.ark-ui .hud .stats dt { letter-spacing: .04em; }
+body.ark-ui .hud .bridge span { letter-spacing: .05em; }
+body.ark-ui .hud .sanity-meta span { letter-spacing: .02em; }
+
+/* 左栏栏目标题：整条反白板 → 标签 + 发丝线。
+   原来 solid / fluid 是一整条骨白压在作战记录上方，是左栏最亮的一笔，
+   和液态档（已经是发丝线）也不是一套语法。收成标签后，视线落回选中行的琥珀竖轨。 */
+body.ark-ui .sidebar .sec-h {
+  background: transparent;
+  color: var(--bone);
+  border-bottom: 1px solid var(--line-soft);
+}
+body.ark-ui .sidebar .sec-h b { color: var(--bone); }
+body.ark-ui .sidebar .sec-h small { color: var(--bone-3); opacity: 1; }
+
+/* 编号牌：15px 方块里的 8px 数字，1x 下几乎糊平。比例抬到 17 / 9.5 */
+body.ark-ui .hud-card .sec-h b::before {
+  width: 17px;
+  height: 17px;
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+}
+body.ark-ui .hud-card .sec-h small { font-size: 8.5px; }
+
+/* 舞台抬头读数：7px 低于可读下限，8.5 起 */
+body.ark-ui .sh-t b,
+body.ark-ui .sh-load b { font-size: 8.5px; letter-spacing: .16em; }
+body.ark-ui .sh-t i { font-size: 9.5px; }
+
+/* ---------- 9.2 工具行：成组，不和正文等距 ---------- */
+body.ark-ui .msg.ai .body > .tool { margin: 4px 0 5px; }
+body.ark-ui .msg.ai .body > .tool + .tool { margin-top: 3px; }
+body.ark-ui .msg.ai .body > .tool + .md,
+body.ark-ui .msg.ai .body > .md + .tool { margin-top: 14px; }
+
+/* 战果行从灰脚注升成一次 run 的页脚：一道发丝 + 更多上方留白 */
+body.ark-ui .msg.ai .body > .result-line {
+  margin-top: 16px;
+  padding-top: 9px;
+  border-top: 1px solid var(--line-soft);
+  gap: 18px;
+  letter-spacing: .06em;
+}
+body.ark-ui .msg.ai .body > .result-line > span:first-child {
+  color: var(--bone-2);
+  font-weight: 600;
+}
+
+/* 博士气泡：长指令不再拉满阅读栏，提问与回答有主次 */
+body.ark-ui .msg.user .bubble { max-width: min(100%, 660px); }
+
+/* 指令框：占位符与「指令输入」白牌共用 44px 这条竖线（14 + 2 + 28） */
+body.ark-ui .composer textarea { padding-left: 28px; }
+
+/* 代码块：长命令 / 长路径换行，不再被 overflow:hidden 直接裁掉 */
+body.ark-ui .md pre code {
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+/* 代码块里的辅助标签固定用深底专用的浅色，不继承纸面 token */
+body.ark-ui .md pre .copy { color: #a9a79f; }
+body.ark-ui .md pre .lang { background: #8d8b84; }
+
+/* 数据表：块布局改回真表格，列分摊整行，账本不再右半页空掉 */
+body.ark-ui .md table {
+  display: table;
+  width: 100%;
+}
+
+/* ---------- 9.3 右栏「可点」与「只读」分开 ---------- */
+/* vessel.css 的四角括号把 theme.css 的琥珀竖轨盖掉了。恢复竖轨：可点卡片
+   hover 时从顶部拉出 2px 信号线，和左栏选中行同一语法。 */
+body.ark-ui .hud-card.hud-live::before {
+  content: "" !important;
+  left: 0 !important;
+  top: 0 !important;
+  bottom: 0 !important;
+  width: 2px !important;
+  height: auto !important;
+  border: 0 !important;
+  background: var(--amber) !important;
+  opacity: 1 !important;
+  transform: scaleY(0);
+  transform-origin: top;
+  transition: transform .18s ease;
+}
+body.ark-ui .hud-card.hud-live:hover::before,
+body.ark-ui .hud-card.hud-live.hud-open::before { transform: scaleY(1); }
+/* 只读读数卡 hover 不再点亮角标（那是「能点」的暗示） */
+body.ark-ui .hud-card:not(.hud-live):hover::before,
+body.ark-ui .hud-card:not(.hud-live):hover::after { opacity: .42 !important; }
+
+/* 模型名：等宽 11px 在 176px 里放不下「Claude Sonnet 4.5」，换界面无衬线 */
+body.ark-ui .hud .op-model {
+  font-family: var(--f-ui);
+  font-size: 10.5px;
+  letter-spacing: .01em;
+  max-width: 100%;
+}
+
+/* 舰桥：实心 + 闪烁 + 琥珀只留给异常。正常值静态空心 */
+body.ark-ui .hud .bridge b.ok::before {
+  content: "◇ ";
+  animation: none;
+  opacity: .6;
+  color: var(--bone-3);
+}
+
+/* ---------- 9.4 材质：玻璃顶缘与弹层身份线 ---------- */
+/* 流体档中栏抬头是唯一一条没有任何内高光的玻璃带，补一道顶光和很浅的落影 */
+body[data-glass="fluid"].ark-ui .shell .stage-head {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .09),
+    0 10px 26px -24px rgba(0, 0, 0, .80) !important;
+}
+body[data-glass="fluid"][data-theme="light"].ark-ui .shell .stage-head {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .10),
+    0 10px 26px -24px rgba(40, 38, 30, .34) !important;
+}
+
+/* 液态弹窗的投影 / 边框由 WebGL 玻璃引擎自己画：glass.js 注入的
+   `[data-glass-ready]` 规则会把背景、边框色、box-shadow 全部压成 transparent，
+   在 DOM 上再加一层只会多出 3px 的透明边框，反而把标题带往里挤。
+   所以琥珀身份线只给流体档（纯 CSS 玻璃），液态交给引擎的斜面。 */
+body[data-glass="fluid"] .dialog,
+body[data-glass="fluid"][data-theme="light"] .dialog,
+body[data-glass="fluid"][data-theme="dark"] .dialog {
+  border-top: 3px solid var(--amber) !important;
+}
+body[data-glass="fluid"] .op-menu,
+body[data-glass="fluid"][data-theme="light"] .op-menu,
+body[data-glass="fluid"][data-theme="dark"] .op-menu {
+  border-top: 2px solid var(--amber) !important;
+}
+
+/* 悬浮 chip：2px 抬升原本配的落影被 no-shadow 规则删掉了，只剩「瞬移」。
+   换成内阴影做键帽厚边，符合实体档的平纸语言。 */
+body.ark-ui .chip:hover {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .16),
+    inset 0 -2px 0 rgba(0, 0, 0, .38) !important;
+}
+body.ark-ui[data-theme="light"] .chip:hover {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .85),
+    inset 0 -2px 0 rgba(18, 18, 14, .16) !important;
+}
+
+/* ---------- 9.5 焦点与禁用：一套配方 ---------- */
+/* 弹层里的行统一内描边（-2px 画在行内，不会被 overflow:hidden 裁掉） */
+body.ark-ui :is(.zp-item, .mp-item, .op-menu button):focus-visible {
+  outline: 1px solid var(--amber) !important;
+  outline-offset: -2px !important;
+  background-color: rgba(var(--amber-rgb), .08);
+}
+body.ark-ui .q-opt:focus-within {
+  outline: 1px solid var(--amber);
+  outline-offset: -2px;
+}
+/* 输入类控件统一成琥珀 1px 边框 + 1px 光环（和检索框 / 指令台一致） */
+body.ark-ui :is(.form input, .form select, .form textarea, .q-other):focus {
+  border-color: var(--amber-ink) !important;
+  box-shadow: 0 0 0 1px rgba(var(--amber-rgb), .18) !important;
+}
+/* 禁用态：统一透明度 + 去饱和，并清掉液态的 hover 位移 */
+body.ark-ui :is(.btn-exec, .btn-ghost, .btn-new, .btn-abort,
+  .btn-model, .btn-zone, .hd-mode, .op-menu button):is(:disabled, [disabled], [aria-disabled="true"]) {
+  opacity: .38 !important;
+  filter: grayscale(.35) saturate(.6) !important;
+  cursor: not-allowed;
+}
+body.ark-ui :is(.btn-exec, .btn-ghost, .btn-new, .btn-abort,
+  .btn-model, .btn-zone, .hd-mode, .op-menu button):is(:disabled, [disabled], [aria-disabled="true"]):hover {
+  transform: none !important;
+  filter: grayscale(.35) saturate(.6) !important;
+}
+
+/* ---------- 9.6 对比度：只修「表面换色、文字没跟」的地方 ---------- */
+/* 浅色主题的左右栏仍是深色玻璃轨，次要文字却沿用了纸面 token。
+   实测 2.86–3.45，提亮到 6.2 以上。 */
+body.ark-ui[data-theme="light"][data-glass="fluid"] .shell > .sidebar,
+body.ark-ui[data-theme="light"][data-glass="fluid"] .shell > .hud,
+body.ark-ui[data-theme="light"][data-glass="liquid"] .shell > .sidebar,
+body.ark-ui[data-theme="light"][data-glass="liquid"] .shell > .hud {
+  --bone-3: #b9b6ad;
+}
+/* 纯黑条上的字段标签：原来 #6a6963 在黑底上只有 2.7–3.6 */
+body.ark-ui .titlebar,
+body.ark-ui .stage-head { --bone-3: #a9a79f; }
+body.ark-ui .tb-tele b { color: rgba(241, 239, 233, .62); }
+/* 浅色玻璃纸面：时间戳 / 表头提到 AA */
+body.ark-ui[data-theme="light"][data-glass] .msg-h .ts,
+body.ark-ui[data-theme="light"][data-glass] .msg-h .who-en,
+body.ark-ui[data-theme="light"][data-glass] .md th { color: #66645a; }
+/* 选中行的时间 / 更多：新底纹上原来只有 3.0–4.4 */
+body.ark-ui .sidebar .op-item.active .when,
+body.ark-ui .sidebar .op-item.active .more { color: var(--bone-2); }
+
+/* 浅色纸纹：把 32px 横线降到数据线之下，别再和表格行线打架 */
+body.ark-ui[data-theme="light"] .feed {
+  background-image: repeating-linear-gradient(180deg,
+    transparent 0 31px,
+    rgba(18, 18, 14, .06) 31px 32px);
+}
+
+/* ---------- 9.7 液态右栏的双重内缩 ---------- */
+/* margin:7px 之外又补了 padding:7px，卡片比另两档窄 28px，
+   「Claude Sonnet 4.5」被截断。只让掉上下，横向回到与左栏同样的浮起距离。 */
+body[data-glass="liquid"].ark-ui .shell > .hud,
+body[data-glass="liquid"][data-theme="light"].ark-ui .shell > .hud {
+  padding: 7px 0 0;
+}
+body[data-glass="liquid"] .hud .op-card { column-gap: 10px; }
+
+/* ---------- 9.8 顶栏：右侧收成一簇 ---------- */
+@media (min-width: 1361px) {
+  body.ark-ui .titlebar .tb-hazard { margin-left: auto; }
+  body.ark-ui .titlebar .tb-win { margin-left: 10px; }
+}
+
+/* ---------- 9.9 运行行：状态不能被省略号吞掉 ---------- */
+body.ark-ui .sidebar .op-item.running .code { letter-spacing: .08em; }
+body.ark-ui .sidebar .op-item.running .code::after { letter-spacing: 0; }
+
+/* ---------- 9.10 子干员卡（右栏） ---------- */
+.unit-list { list-style: none; margin: 2px 0 0; padding: 0; }
+.unit-row {
+  display: grid;
+  grid-template-columns: 20px 1fr;
+  gap: 0 8px;
+  padding: 7px 2px 8px;
+  border-bottom: 1px solid var(--line-soft);
+  transition: background-color .16s ease;
+}
+.unit-row:last-child { border-bottom: 0; }
+.unit-row:hover { background: rgba(var(--amber-rgb), .045); }
+
+.u-no {
+  display: inline-block;
+  align-self: start;
+  min-width: 18px;
+  padding: 2px 3px 1px;
+  background: var(--ink-3);
+  color: var(--amber-ink);
+  font: 700 9px/1 var(--f-display);
+  font-style: normal;
+  letter-spacing: .06em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.u-main { min-width: 0; }
+.u-top { display: flex; align-items: baseline; gap: 8px; }
+.u-name {
+  flex: 1;
+  min-width: 0;
+  font: 600 11.5px/1.45 var(--f-cn);
+  color: var(--bone);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.u-st {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font: 600 9.5px/1.4 var(--f-cn);
+  letter-spacing: .04em;
+  color: var(--bone-3);
+}
+.u-st i { width: 5px; height: 5px; transform: rotate(45deg); background: currentColor; }
+.u-st.run { color: var(--amber-ink); }
+.u-st.wait { color: var(--red); }
+.u-st.ok { color: var(--cyan-ink); }
+.u-st.err { color: var(--red); }
+.u-st.stale { color: var(--bone-3); }
+
+.u-sub {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 1px;
+  font: 500 9.5px/1.5 var(--f-mono);
+  color: var(--bone-3);
+}
+.u-type { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.u-meta { margin-left: auto; flex: none; font-variant-numeric: tabular-nums; }
+.u-meta b { color: var(--bone-2); font-weight: 700; }
+
+.u-act {
+  margin-top: 2px;
+  font: 500 10px/1.55 var(--f-mono);
+  color: var(--bone-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.u-act .u-tag {
+  margin-right: 5px;
+  padding: 0 4px;
+  background: var(--ink-3);
+  color: var(--bone-2);
+  font: 700 8.5px/1.7 var(--f-latin);
+  font-style: normal;
+  letter-spacing: .06em;
+}
+
+body.ark-ui .hud .unit-meta {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line-soft);
+  font: 500 9px/1 var(--f-mono);
+  color: var(--bone-3);
+  letter-spacing: .05em;
+}
+body.ark-ui .hud .unit-meta > span { flex: none; font-variant-numeric: tabular-nums; }
+body.ark-ui .hud .unit-meta .meter { flex: 1; }
+body.ark-ui .hud .unit-meta .meter i { background: var(--cyan); }
+
+/* 抽屉 */
+.hd-unit { padding: 7px 0 8px; border-bottom: 1px solid var(--line-soft); }
+.hd-unit:last-child { border-bottom: 0; }
+.hd-unit-h { display: flex; align-items: baseline; gap: 7px; margin-bottom: 2px; }
+.hd-unit-h b {
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+  font: 700 11.5px/1.5 var(--f-cn);
+  color: var(--bone);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hd-unit-h b:hover { color: var(--amber); }
+.hd-unit-h small {
+  flex: none;
+  font: 600 8.5px/1 var(--f-tech);
+  color: var(--bone-3);
+  letter-spacing: .1em;
+  text-transform: uppercase;
+}
+.hd-calls { margin: 5px 0 0; padding: 0; }
+.hd-call {
+  display: grid;
+  grid-template-columns: auto auto 1fr auto;
+  align-items: baseline;
+  gap: 7px;
+  width: 100%;
+  padding: 3px 2px;
+  border: 0;
+  border-bottom: 1px solid var(--line-soft);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: var(--bone-2);
+}
+.hd-call:last-child { border-bottom: 0; }
+.hd-call:hover { background: rgba(var(--amber-rgb), .06); }
+.hd-call i {
+  font: 700 8.5px/1.4 var(--f-latin);
+  font-style: normal;
+  letter-spacing: .06em;
+  color: var(--amber-ink);
+}
+.hd-call span { font: 500 10px/1.5 var(--f-cn); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hd-call em {
+  font: 500 9.5px/1.5 var(--f-mono);
+  font-style: normal;
+  color: var(--bone-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hd-call b { width: 5px; height: 5px; transform: rotate(45deg); background: var(--bone-3); }
+.hd-call.ok b { background: var(--cyan); }
+.hd-call.err b,
+.hd-call.wait b { background: var(--red); }
+.hd-call.run b { background: var(--amber); }
+
+/* 跳转落点：不用 animation（ark-ui 下会被关掉），用 transition */
+body.ark-ui .tool.jump-hit {
+  border-color: var(--amber) !important;
+  background: rgba(var(--amber-rgb), .10) !important;
+  transition: background .3s ease, border-color .3s ease;
+}
+body.ark-ui .tool.jump-hit > summary { background: rgba(var(--amber-rgb), .12) !important; }
+
+/* ---------- 9.11 理智读数补单位 ----------
+   分子是千 token（174 = 174K），分母写着 200K，同一个数却少了单位。 */
+body.ark-ui .hud .sanity-num .san-unit {
+  margin-left: 1px;
+  color: var(--amber);
+  font-size: 12px;
+  letter-spacing: 0;
+}
+body.ark-ui .hud .sanity-num .san-den {
+  margin-left: 6px;
+  font-size: 12px;
+  letter-spacing: .04em;
+}
+body.ark-ui .hud .sanity:has(#sanBar.unknown) .san-unit { display: none; }
