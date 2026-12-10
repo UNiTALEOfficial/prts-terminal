@@ -150,3 +150,20 @@ body[data-scheme="mono"][data-glass="liquid"][data-theme="light"]::before {
     radial-gradient(22% 26% at 28% 70%, rgba(150, 158, 168, .09), transparent 70%),
     radial-gradient(16% 20% at 52% 10%, rgba(20, 20, 15, .05), transparent 70%);
 }
+
+/* ============ 8. 入场：玻璃板只做淡入 ============
+   标题栏、左栏、右栏、中栏、抬头、输入框在流体 / 液态两档都挂着
+   backdrop-filter。在它们身上跑 translate / scale / blur / clip-path，
+   每一帧都要把整块磨砂重做一遍：实测入场头 1.2s 的帧间隔是 24–82ms，
+   独显上甚至更差（CPU 重算比光栅化先到）。
+   只动 opacity 之后是 7.7ms，满帧。里层的作战记录行、右栏卡片、
+   快捷指令不背 backdrop-filter，保留原来的错峰滑入。 */
+@keyframes enGlassFade { from { opacity: 0; } to { opacity: 1; } }
+body.ark-ui.entering .titlebar,
+body.ark-ui.entering .shell > .sidebar,
+body.ark-ui.entering .shell > .hud,
+body.ark-ui.entering .stage,
+body.ark-ui.entering .stage-head,
+body.ark-ui.entering .composer {
+  animation-name: enGlassFade !important;
+}

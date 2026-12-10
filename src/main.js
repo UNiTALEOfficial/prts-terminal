@@ -13,6 +13,10 @@ const { buildCtxMenu } = require('./ctxmenu');
 app.commandLine.appendSwitch('ignore-gpu-blocklist');
 app.commandLine.appendSwitch('enable-gpu-rasterization');
 app.commandLine.appendSwitch('enable-zero-copy');
+// 双显卡笔记本上 Chromium 默认挑省电核显。PRTS 的界面是整屏磨砂玻璃 +
+// 极光底，核显上常驻只有 ~41fps、入场时还会掉到十几帧；切到独显后
+// 常驻 ~125fps。没有独显的机器上这条是空操作。
+app.commandLine.appendSwitch('force_high_performance_gpu');
 // 开机音效不需要先点击就能播放
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 

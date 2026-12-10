@@ -2942,14 +2942,18 @@
       setTimeout(() => PRTSSound.online(), 200);
       setTimeout(() => { PRTSSound.fadeMusic(2.5); PRTSSound.fadeScore(3); }, INTRO + 1200);
     }
-    // 第二步：带子收起后，主界面再依次入场
+    // 第二步：带子收起的同时主界面入场。
+    // 主界面第一帧要把四块玻璃板铺一遍，约 300ms；以前卡在带子收完那一刻，
+    // 正好压住入场动画的起手，看上去像「先卡一下再演」。
+    // 现在提前 240ms 摘掉 booting，让这一帧的重活发生在带子还在收的时候。
+    const CUT = Math.max(0, INTRO - 240);
     setTimeout(() => {
-      fx.remove();
       document.body.classList.remove('booting');
       document.body.classList.add('entering');
       setTimeout(() => document.body.classList.remove('entering'), 1800);
       if (pendingHealMsg) { const m = pendingHealMsg; pendingHealMsg = null; setTimeout(() => toast(m, 5200), 700); }
-    }, INTRO);
+    }, CUT);
+    setTimeout(() => fx.remove(), Math.max(INTRO, CUT) + 80);
   }
 
 
