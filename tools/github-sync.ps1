@@ -86,7 +86,20 @@ function Api([string]$Method, [string]$Url, $Body = $null) {
     $p.Body = [Text.Encoding]::UTF8.GetBytes($json)
     $p.ContentType = 'application/json; charset=utf-8'
   }
-  return Invoke-RestMethod @p
+  # GitHub 偶尔回 502/503/504（服务端超时，2026-12-11 就撞到一次 504），
+  # 这类和网络抖动重试几次就好；4xx 是令牌/权限问题，重试没有意义。
+  for ($i = 1; ; $i++) {
+    try { return Invoke-RestMethod @p }
+    catch {
+      $code = 0
+      try { $code = [int]$_.Exception.Response.StatusCode } catch { }
+      $retryable = ($code -eq 0 -or $code -eq 408 -or $code -eq 429 -or $code -ge 500)
+      if (-not $retryable -or $i -ge 4) { throw }
+      $wait = 4 * $i
+      Say ('> HTTP ' + $(if ($code) { $code } else { '网络' }) + ' 超时，' + $wait + ' 秒后重试（第 ' + $i + '/3 次）…') 'DarkGray'
+      Start-Sleep -Seconds $wait
+    }
+  }
 }
 
 function BlobSha([byte[]]$b) {

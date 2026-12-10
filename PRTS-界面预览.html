@@ -6831,7 +6831,7 @@ body[data-glass="liquid"] .zp-cur i { border-radius: 4px !important; }
 
     <section class="hud-card unit-card" id="unitCard" hidden>
       <i class="card-no" aria-hidden="true"></i>
-      <div class="sec-h"><b>子干员</b><small>Unit · 派遣</small></div>
+      <div class="sec-h"><b>子干员</b><small>Unit · 派遣</small><span class="u-sum" id="unitSum"></span></div>
       <ul id="unitList" class="unit-list"></ul>
       <div class="unit-meta" aria-hidden="true"><span id="unitCount">0 名</span><div class="meter"><i id="unitBar"></i></div></div>
     </section>
@@ -8630,6 +8630,7 @@ body[data-glass="liquid"] .zp-cur i { border-radius: 4px !important; }
   let unitSig = '';
   let unitSid = null;
   let unitRows = [];
+  let unitOpen = false;      // 子干员卡默认收起，点标题原地展开
   const unitEls = new Map();
 
   const $ = (id) => document.getElementById(id);
@@ -9025,7 +9026,7 @@ body[data-glass="liquid"] .zp-cur i { border-radius: 4px !important; }
     el.className = 'unit-row';
     el.innerHTML =
       '<i class="u-no"></i><div class="u-main">' +
-        '<div class="u-top"><b class="u-name"></b><span class="u-st"><i></i><span></span></span></div>' +
+        '<div class="u-top"><b class="u-name"></b><span class="u-st"><i></i><span></span><em class="u-td"></em></span></div>' +
         '<div class="u-sub"><span class="u-type"></span><span class="u-meta"><b>0</b> 次 · <span class="u-dur">—</span></span></div>' +
         '<div class="u-act"><i class="u-tag"></i><span></span></div>' +
       '</div>';
@@ -9035,6 +9036,7 @@ body[data-glass="liquid"] .zp-cur i { border-radius: 4px !important; }
       name: el.querySelector('.u-name'),
       st: el.querySelector('.u-st'),
       stTxt: el.querySelector('.u-st span'),
+      td: el.querySelector('.u-td'),
       type: el.querySelector('.u-type'),
       count: el.querySelector('.u-meta b'),
       dur: el.querySelector('.u-dur'),
@@ -9060,20 +9062,33 @@ body[data-glass="liquid"] .zp-cur i { border-radius: 4px !important; }
     setText(e.tag, r.lastTag || 'UNIT');
     setText(e.act, r.lastSum || (r.count ? '执行中' : '等待指派'));
     e.el.dataset.unit = r.id;
-    setText(e.dur, r.st === 'run' || r.st === 'wait'
+    const dur = r.st === 'run' || r.st === 'wait'
       ? durText(Date.now() - (r.t0 || Date.now()))
-      : r.t0 && r.t1 ? durText(r.t1 - r.t0) : '—');
+      : r.t0 && r.t1 ? durText(r.t1 - r.t0) : '—';
+    setText(e.dur, dur);
+    setText(e.td, dur);
   }
 
   function updateUnitMeta(rows) {
-    const c = $('unitCount'), bar = $('unitBar');
+    const c = $('unitCount'), bar = $('unitBar'), sum = $('unitSum');
     if (!c) return;
     const run = rows.filter((r) => r.st === 'run' || r.st === 'wait').length;
     const done = rows.filter((r) => r.st === 'ok').length;
-    c.textContent = !rows.length ? '0 名'
+    const bad = rows.filter((r) => r.st === 'err' || r.st === 'stale').length;
+    const txt = !rows.length ? '0 名'
       : run ? '运行 ' + run + ' / 共 ' + rows.length
-      : '完成 ' + done + ' / 共 ' + rows.length;
+      : '完成 ' + done + ' / 共 ' + rows.length + (bad ? ' · ' + bad + ' 中断' : '');
+    c.textContent = txt;
+    if (sum) setText(sum, rows.length ? txt : '');
     if (bar) bar.style.transform = 'scaleX(' + (rows.length ? done / rows.length : 0) + ')';
+  }
+
+  // 收起 / 展开：收着时留标题 + 最多三条紧凑行 + 进度条，点标题切换（点某条子干员才开抽屉）
+  function toggleUnitCard(card) {
+    unitOpen = !card.classList.contains('unit-open');
+    card.classList.toggle('unit-open', unitOpen);
+    card.setAttribute('aria-expanded', unitOpen ? 'true' : 'false');
+    if (unitOpen) pulse(card);
   }
 
   function cardUnits() {
@@ -9116,6 +9131,9 @@ body[data-glass="liquid"] .zp-cur i { border-radius: 4px !important; }
     const sid = cur ? cur.id : '';
     if (unitSid !== sid) {
       unitSid = sid;
+      unitOpen = false;   // 换作战回到收起态
+      const uc = $('unitCard');
+      if (uc) uc.classList.remove('unit-open');
       if (drawer && drawer.name === 'units') closeDrawer();
     }
     const sig = rows.map((r) => [r.id, r.st, r.name, r.type, r.count, r.errs,
@@ -9126,6 +9144,7 @@ body[data-glass="liquid"] .zp-cur i { border-radius: 4px !important; }
     const card = $('unitCard'), list = $('unitList');
     if (!card || !list) return;
     card.hidden = rows.length === 0;
+    card.classList.toggle('unit-open', unitOpen);
     const alive = new Set();
     const frag = document.createDocumentFragment();
     rows.forEach((r, i) => {
@@ -9150,7 +9169,11 @@ body[data-glass="liquid"] .zp-cur i { border-radius: 4px !important; }
     const now = Date.now();
     for (const r of unitRows) {
       const e = unitEls.get(r.id);
-      if (e && (r.st === 'run' || r.st === 'wait')) setText(e.dur, durText(now - (r.t0 || now)));
+      if (e && (r.st === 'run' || r.st === 'wait')) {
+        const d = durText(now - (r.t0 || now));
+        setText(e.dur, d);
+        setText(e.td, d);
+      }
     }
     if (drawer && drawer.name === 'units') {
       qa('.hd-unit', drawer.el).forEach((sec) => {
@@ -9297,6 +9320,18 @@ body[data-glass="liquid"] .zp-cur i { border-radius: 4px !important; }
         }
         // 示波器自己管点击（切通道），不展开干员档案
         if (t.closest('.op-wave')) { return; }
+        // 子干员卡：默认收起，点标题原地展开；展开后点某一条子干员才开抽屉
+        if (cfg.name === 'units') {
+          if (t.closest('.unit-row') && card.classList.contains('unit-open')) {
+            e.stopPropagation();
+            openCard('units');
+            return;
+          }
+          e.stopPropagation();
+          tap('soft');
+          toggleUnitCard(card);
+          return;
+        }
         // 理智 / 雷达 / 浓度这些细部优先
         if (t.closest('#sanNow')) { e.stopPropagation(); sanityRefill(t); return; }
         if (t.closest('.br-radar')) { e.stopPropagation(); radarSweep(); return; }

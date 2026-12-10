@@ -1,24 +1,25 @@
 @echo off
-chcp 65001 >nul
+chcp 936 >nul
 cd /d "%~dp0"
 title PRTS Terminal - Update
 if exist "update.bat.new" move /y "update.bat.new" "update.bat" >nul && start "" "%~f0" %* && exit /b
 
-rem å†…éƒ¨å‚æ•°ï¼š--local æœ¬åœ°æ›´æ–°çª—å£ï¼Œ--publish æŽ¨é€ä¸Žå‘å¸ƒçª—å£
+rem ÄÚ²¿²ÎÊý£º--local ±¾µØ¸üÐÂ´°¿Ú£¬--publish ÍÆËÍÓë·¢²¼´°¿Ú
 if /i "%~1"=="--local" goto :local
 if /i "%~1"=="--publish" goto :publish
 
-rem æŠŠ prts-update-*.zip æ‹–åˆ°æœ¬æ–‡ä»¶ä¸Šï¼šåªåšæœ¬åœ°æ›´æ–°ï¼Œä¸ç¢° GitHub
+rem °Ñ prts-update-*.zip ÍÏµ½±¾ÎÄ¼þÉÏ£ºÖ»×ö±¾µØ¸üÐÂ£¬²»Åö GitHub
 if not "%~1"=="" (
   powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tools\update.ps1" %*
   pause
   exit /b
 )
 
-rem æ­£å¸¸åŒå‡»ï¼šä¸¤ä¸ªçª—å£ä¸€èµ·å‡ºæ¥ï¼Œæœ¬åœ°æ›´æ–°å®Œå†ä¸Šä¼ å‘å¸ƒ
+rem Õý³£Ë«»÷£ºÁ½¸ö´°¿ÚÒ»Æð³öÀ´£¬±¾µØ¸üÐÂÍêÔÙÉÏ´«·¢²¼
 del "%TEMP%\prts-local-update.flag" >nul 2>nul
-start "PRTS æœ¬åœ°æ›´æ–°" "%~f0" --local
-start "PRTS æŽ¨é€ä¸Žå‘å¸ƒ" "%~f0" --publish
+rem Á½¸ö´°¿ÚÕý³£ÏÔÊ¾£¬±¾µØ¸üÐÂÓëÍÆËÍ·¢²¼¸÷Õ¼Ò»¸ö´°¿Ú
+start "PRTS ±¾µØ¸üÐÂ" "%~f0" --local
+start "PRTS ÍÆËÍÓë·¢²¼" "%~f0" --publish
 exit /b
 
 :local
@@ -31,7 +32,7 @@ exit /b
 
 :publish
 title PRTS Terminal - Push and Release
-echo ç­‰å¾…æœ¬åœ°æ›´æ–°å®Œæˆâ€¦â€¦
+echo µÈ´ý±¾µØ¸üÐÂÍê³É¡­¡­
 set /a n=0
 :wait
 if exist "%TEMP%\prts-local-update.flag" goto :ready
@@ -41,7 +42,7 @@ timeout /t 1 /nobreak >nul
 goto :wait
 :timeout
 echo.
-echo [è·³è¿‡] ç­‰äº† 15 åˆ†é’Ÿæœ¬åœ°æ›´æ–°è¿˜æ²¡ç»“æŸï¼Œå–æ¶ˆä¸Šä¼ ä¸Žå‘å¸ƒã€‚
+echo [Ìø¹ý] µÈÁË 15 ·ÖÖÓ±¾µØ¸üÐÂ»¹Ã»½áÊø£¬È¡ÏûÉÏ´«Óë·¢²¼¡£
 pause
 exit /b
 :ready
@@ -50,7 +51,7 @@ set /p FLAG=<"%TEMP%\prts-local-update.flag"
 del "%TEMP%\prts-local-update.flag" >nul 2>nul
 if /i not "%FLAG%"=="ok" (
   echo.
-  echo [è·³è¿‡] æœ¬åœ°æ›´æ–°æ²¡æœ‰æˆåŠŸï¼Œå–æ¶ˆä¸Šä¼ ä¸Žå‘å¸ƒã€‚
+  echo [Ìø¹ý] ±¾µØ¸üÐÂÃ»ÓÐ³É¹¦£¬È¡ÏûÉÏ´«Óë·¢²¼¡£
   pause
   exit /b
 )

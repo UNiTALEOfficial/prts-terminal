@@ -423,7 +423,7 @@
     el.className = 'unit-row';
     el.innerHTML =
       '<i class="u-no"></i><div class="u-main">' +
-        '<div class="u-top"><b class="u-name"></b><span class="u-st"><i></i><span></span></span></div>' +
+        '<div class="u-top"><b class="u-name"></b><span class="u-st"><i></i><span></span><em class="u-td"></em></span></div>' +
         '<div class="u-sub"><span class="u-type"></span><span class="u-meta"><b>0</b> 次 · <span class="u-dur">—</span></span></div>' +
         '<div class="u-act"><i class="u-tag"></i><span></span></div>' +
       '</div>';
@@ -433,6 +433,7 @@
       name: el.querySelector('.u-name'),
       st: el.querySelector('.u-st'),
       stTxt: el.querySelector('.u-st span'),
+      td: el.querySelector('.u-td'),
       type: el.querySelector('.u-type'),
       count: el.querySelector('.u-meta b'),
       dur: el.querySelector('.u-dur'),
@@ -458,9 +459,11 @@
     setText(e.tag, r.lastTag || 'UNIT');
     setText(e.act, r.lastSum || (r.count ? '执行中' : '等待指派'));
     e.el.dataset.unit = r.id;
-    setText(e.dur, r.st === 'run' || r.st === 'wait'
+    const dur = r.st === 'run' || r.st === 'wait'
       ? durText(Date.now() - (r.t0 || Date.now()))
-      : r.t0 && r.t1 ? durText(r.t1 - r.t0) : '—');
+      : r.t0 && r.t1 ? durText(r.t1 - r.t0) : '—';
+    setText(e.dur, dur);
+    setText(e.td, dur);
   }
 
   function updateUnitMeta(rows) {
@@ -477,7 +480,7 @@
     if (bar) bar.style.transform = 'scaleX(' + (rows.length ? done / rows.length : 0) + ')';
   }
 
-  // 收起 / 展开：收着时只留标题与一行读数，点标题切换（点某条子干员才开抽屉）
+  // 收起 / 展开：收着时留标题 + 最多三条紧凑行 + 进度条，点标题切换（点某条子干员才开抽屉）
   function toggleUnitCard(card) {
     unitOpen = !card.classList.contains('unit-open');
     card.classList.toggle('unit-open', unitOpen);
@@ -563,7 +566,11 @@
     const now = Date.now();
     for (const r of unitRows) {
       const e = unitEls.get(r.id);
-      if (e && (r.st === 'run' || r.st === 'wait')) setText(e.dur, durText(now - (r.t0 || now)));
+      if (e && (r.st === 'run' || r.st === 'wait')) {
+        const d = durText(now - (r.t0 || now));
+        setText(e.dur, d);
+        setText(e.td, d);
+      }
     }
     if (drawer && drawer.name === 'units') {
       qa('.hd-unit', drawer.el).forEach((sec) => {

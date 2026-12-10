@@ -457,6 +457,9 @@ body.ark-ui .sidebar .op-item.running .code::after { letter-spacing: 0; }
 .u-st.ok { color: var(--cyan-ink); }
 .u-st.err { color: var(--red); }
 .u-st.stale { color: var(--bone-3); }
+.u-td { margin-left: 5px; color: var(--bone-3); font: 500 8.5px/1 var(--f-mono); letter-spacing: .02em; font-style: normal; }
+.u-td::before { content: "·"; margin-right: 4px; opacity: .6; }
+.unit-card.unit-open .u-td { display: none; }
 
 .u-sub {
   display: flex;
@@ -598,15 +601,18 @@ body.ark-ui .hud .sanity:has(#sanBar.unknown) .san-unit { display: none; }
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-body.ark-ui .hud .unit-card:not(.unit-open) .sec-h {
-  margin-bottom: 0;
-  padding-bottom: 0;
-  border-bottom: 0;
+body.ark-ui .hud /* 收起态：标题 + 最多三条紧凑行（名字 / 状态 · 耗时）+ 进度条；
+   子干员类型与调用明细留到展开后。 */
+body.ark-ui .hud .unit-card:not(.unit-open) .sec-h { margin-bottom: 3px; }
+body.ark-ui .hud .unit-card:not(.unit-open) .unit-list { margin-top: 0; }
+body.ark-ui .hud .unit-card:not(.unit-open) .unit-row {
+  grid-template-columns: 20px 1fr;
+  align-items: center;
+  padding: 4px 2px 5px;
 }
-.unit-card:not(.unit-open) #unitList,
-.unit-card:not(.unit-open) .unit-meta,
-body.ark-ui .hud .unit-card:not(.unit-open) #unitList,
-body.ark-ui .hud .unit-card:not(.unit-open) .unit-meta { display: none !important; }
+body.ark-ui .hud .unit-card:not(.unit-open) .unit-row:nth-of-type(n+4) { display: none; }
+body.ark-ui .hud .unit-card:not(.unit-open) .u-sub,
+body.ark-ui .hud .unit-card:not(.unit-open) .u-act { display: none; }
 .unit-card.unit-open .hud-more,
 .unit-card:hover .hud-more { color: var(--amber); opacity: 1; }
 .unit-card.unit-open .hud-more { transform: rotate(90deg); }

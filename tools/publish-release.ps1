@@ -48,11 +48,36 @@ $Api = "https://api.github.com/repos/$Owner/$Repo"
 
 # ---------- 说明 ----------
 if (-not $Notes) {
-  $mf = Join-Path $Root 'update-manifest.json'
-  if (Test-Path -LiteralPath $mf) {
-    $m = Get-Content -LiteralPath $mf -Raw -Encoding UTF8 | ConvertFrom-Json
-    $Notes = (@($m.notes) | ForEach-Object { '- ' + $_ }) -join "`n"
-  } else { $Notes = '' }
+  # 更新说明优先从本版的更新包里取：4.2.24 及更早的更新器不覆盖安装目录里的
+  # update-manifest.json，那里可能还是旧版本的说明。zip 在装完后已被挪进
+  # backup\applied，两条路径都看一下。
+  $notesArr = @()
+  $zp = Join-Path $Root ('prts-update-' + $Ver + '.zip')
+  if (-not (Test-Path -LiteralPath $zp)) {
+    $arch = Join-Path $Root ('backup\applied\prts-update-' + $Ver + '.zip')
+    if (Test-Path -LiteralPath $arch) { $zp = $arch }
+  }
+  if (Test-Path -LiteralPath $zp) {
+    try {
+      Add-Type -AssemblyName System.IO.Compression.FileSystem
+      $za = [IO.Compression.ZipFile]::OpenRead($zp)
+      try {
+        $e = $za.Entries | Where-Object { $_.FullName -eq 'update-manifest.json' } | Select-Object -First 1
+        if ($e) {
+          $sr = New-Object IO.StreamReader($e.Open())
+          try { $zj = $sr.ReadToEnd() | ConvertFrom-Json } finally { $sr.Dispose() }
+          if ($zj.notes) { $notesArr = @($zj.notes) }
+        }
+      } finally { $za.Dispose() }
+    } catch { }
+  }
+  if (-not $notesArr.Count) {
+    $mf = Join-Path $Root 'update-manifest.json'
+    if (Test-Path -LiteralPath $mf) {
+      try { $m = Get-Content -LiteralPath $mf -Raw -Encoding UTF8 | ConvertFrom-Json; if ($m.notes) { $notesArr = @($m.notes) } } catch { }
+    }
+  }
+  $Notes = (@($notesArr) | ForEach-Object { '- ' + $_ }) -join "`n"
 }
 $Body = @"
 ## PRTS Terminal $Ver
