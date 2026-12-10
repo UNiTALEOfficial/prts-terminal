@@ -33,7 +33,11 @@
     if (d.toDateString() === n.toDateString()) return fmtTime(t);
     return pad(d.getMonth() + 1) + '/' + pad(d.getDate());
   };
-  const fmtNum = (n) => (n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e4 ? (n / 1e3).toFixed(1) + 'K' : String(n || 0));
+  const fmtNum = (n) => {
+    if (n >= 1e6) { const v = n / 1e6; return (v % 1 ? v.toFixed(2) : v.toFixed(0)) + 'M'; }
+    if (n >= 1e4) { const v = n / 1e3; return (v % 1 ? v.toFixed(1) : v.toFixed(0)) + 'K'; }
+    return String(n || 0);
+  };
 
   // ---------------- 用量口径 ----------------
   // 老会话存下来的 usage 可能缺字段，读进来先补齐，免得渲染时到处 undefined。
@@ -2044,7 +2048,7 @@
     zoneItems = recentZones();
     $('zpCount').textContent = zoneItems.length + ' RECENT';
     if (!zoneItems.length) {
-      list.innerHTML = '<div class="mp-none">还没有使用过的文件夹。点「选择其他文件夹…」。</div>';
+      list.innerHTML = '<div class="mp-none">还没有使用过的文件夹。点「选择其他文件夹……」。</div>';
       return;
     }
     zoneHot = Math.max(0, zoneItems.findIndex((p) => zoneKey(p) === zoneKey(cur)));

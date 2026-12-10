@@ -16,10 +16,12 @@
   color-scheme: dark;
   --ink-0: #08080a; --ink-1: #101012; --ink-2: #16161a; --ink-3: #232328;
   --line: rgba(236,233,225,.26); --line-soft: rgba(236,233,225,.10);
-  --bone: #f1efe9; --bone-2: #a9a79f; --bone-3: #6a6963;
+  --bone: #f1efe9; --bone-2: #a9a79f; --bone-3: #7d7b74;
   --amber: #f0a12a; --amber-ink: #ffb95c; --amber-d: #4a3208; --amber-plate: #a8631a;
   --cyan: #8db9c9; --cyan-ink: #a9d3e0; --cyan-d: #2a4a55;
   --red: #e5534a; --green: #5cc98a;
+  /* 危险操作的文字色：深色主题用浅粉压在暗底上，浅色主题用 --red 本身 */
+  --danger-ink: #ffb3ad;
   --code-bg: #0b0b0d; --pop-bg: #141417; --scrim: rgba(2,2,3,.82);
   --chip-bg: #f1efe9; --chip-fg: #0b0b0c;
   --head-bg: #f1efe9; --head-fg: #0b0b0c;
@@ -33,10 +35,11 @@ body[data-theme="light"] {
   color-scheme: light;
   --ink-0: #dedcd5; --ink-1: #efede8; --ink-2: #fbfaf6; --ink-3: #e3e1da;
   --line: rgba(18,18,14,.30); --line-soft: rgba(18,18,14,.12);
-  --bone: #14140f; --bone-2: #4a4942; --bone-3: #86847b;
+  --bone: #14140f; --bone-2: #4a4942; --bone-3: #75736a;
   --amber: #ee9f1d; --amber-ink: #a56000; --amber-d: #e8d3ac; --amber-plate: #a56000;
   --cyan: #3d7b92; --cyan-ink: #2b6579; --cyan-d: #b7d0da;
   --red: #bf3328; --green: #1d7a45;
+  --danger-ink: #bf3328;
   --code-bg: #17171a; --pop-bg: #fbfaf6; --scrim: rgba(26,26,21,.42);
   --chip-bg: #14140f; --chip-fg: #fbfaf6;
   --head-bg: #14140f; --head-fg: #fbfaf6;
@@ -1307,3 +1310,10 @@ body[data-fx="off"] .shell .stage::after,
 body[data-fx="normal"] .shell .stage::after { opacity: 0 !important; }
 body[data-fx="off"] .shell .op-item.running:not(.active) { background: transparent; }
 body[data-fx="off"] .shell .stage-head::after { animation: none !important; }
+
+/* ---------- 美术检查补丁（2026-12-10） ---------- */
+/* 浅色纸面上的表头原本和纸面同色，整行没有分区感 */
+body[data-theme="light"] .md th { background: rgba(20, 20, 15, .045); }
+
+/* 危险按钮静止态就该看得出来是危险操作，不要只在悬停时变红 */
+.btn-ghost.danger { color: var(--danger-ink); border-color: color-mix(in srgb, var(--red) 34%, var(--line)); }

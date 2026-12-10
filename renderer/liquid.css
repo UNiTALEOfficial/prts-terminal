@@ -432,7 +432,9 @@ body[data-glass="liquid"][data-theme="light"] .dialog,
 body[data-glass="liquid"][data-theme="light"] .mdl-pop,
 body[data-glass="liquid"][data-theme="light"] .zone-pop,
 body[data-glass="liquid"][data-theme="light"] .op-menu {
-  background: linear-gradient(150deg, rgba(255, 255, 255, .96), rgba(255, 255, 255, .72)) !important;
+  /* 最后那层必须是实色：玻璃引擎取的是 backgroundColor，纯渐变会被当成透明，
+     于是浅色弹窗退回到遮罩灰（surfaceOf 读到 .layer 的 scrim），整块发灰。 */
+  background: linear-gradient(150deg, rgba(255, 255, 255, .96), rgba(255, 255, 255, .72)), rgba(255, 255, 255, .92) !important;
   border-color: rgba(255, 255, 255, .98) !important;
 }
 body[data-glass="liquid"][data-theme="light"] .tool {
@@ -495,6 +497,9 @@ body[data-glass="liquid"] .stage-head { overflow: hidden; }
 body[data-glass="liquid"] .op-menu { overflow: hidden; }
 /* 指令框裁掉顶部线 / 扫描带在圆角外的部分；模型/区域弹层打开时已挂到 body */
 body[data-glass="liquid"] .composer { overflow: hidden; }
+/* 指令框原来四角的括号臂是按 12–14px 切角画的，跨过 20px 圆弧会被裁成碎线，
+   液态下直接不画这两个装饰。 */
+body[data-glass="liquid"] .composer > :is(.brk, .cmp-brk) { display: none; }
 
 /* 指令框顶部黑头 / 进度条 / 装饰线贴合 20px 圆角 */
 body[data-glass="liquid"] .cmp-head { border-radius: 19px 19px 0 0 !important; }

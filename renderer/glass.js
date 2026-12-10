@@ -18,10 +18,10 @@
     // overflow:false：这四个浮层在液态下都有 20px 圆角，宿主必须保持
     // overflow:hidden 才能把标题黑带 / 条纹 / 画布那圈斜面裁进圆角里。
     // 以前默认把它改成 visible，结果直角全露在外面，还多出一圈发白的边。
-    ['.dialog', { material: 'tinted', tint: 0.55, overflow: false }],
-    ['.mdl-pop', { material: 'tinted', tint: 0.55, overflow: false }],
-    ['.zone-pop', { material: 'tinted', tint: 0.55, overflow: false }],
-    ['.op-menu', { material: 'tinted', tint: 0.55, overflow: false }],
+    ['.dialog', { material: 'tinted', tint: 0.55, overflow: false, unit: 1 }],
+    ['.mdl-pop', { material: 'tinted', tint: 0.55, overflow: false, unit: 1 }],
+    ['.zone-pop', { material: 'tinted', tint: 0.55, overflow: false, unit: 1 }],
+    ['.op-menu', { material: 'tinted', tint: 0.55, overflow: false, unit: 1 }],
   ];
 
   const views = new Set();

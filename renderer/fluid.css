@@ -510,3 +510,15 @@ body[data-glass="fluid"][data-fx="off"].ark-ui .shell .hud-card > .hc-scan {
 }
 body[data-glass="fluid"][data-fx="off"].ark-ui .titlebar .tb-hazard,
 body[data-glass="fluid"][data-fx="off"].ark-ui .titlebar .tb-bar { animation: none !important; }
+
+/* ---------- 美术检查补丁（2026-12-10） ----------
+   theme.css 为了「实色/黑色仪表轨」把 .mdl-pop/.zone-pop/.op-menu 的
+   backdrop-filter 一刀切成 none !important，流体档的 26px 磨砂也跟着没了，
+   弹层只剩半透明底，底层正文直接穿透成「文字叠文字」。
+   这里用更高权重把它加回来；solid 仍由 styles.css 保持无模糊。 */
+body[data-glass="fluid"] .mdl-pop,
+body[data-glass="fluid"] .zone-pop,
+body[data-glass="fluid"] .op-menu {
+  -webkit-backdrop-filter: blur(26px) saturate(1.4) !important;
+  backdrop-filter: blur(26px) saturate(1.4) !important;
+}

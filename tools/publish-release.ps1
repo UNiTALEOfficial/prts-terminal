@@ -120,6 +120,12 @@ function Put-Asset([string]$path) {
 
 Put-Asset $Exe
 $zip = Join-Path $Root ('prts-update-' + $Ver + '.zip')
+# update.ps1 装完会把安装目录里的更新包挪进 backup\applied，两个窗口并行时
+# 发布这一步总是晚于它，所以这里回退去找归档位置。
+if (-not (Test-Path -LiteralPath $zip)) {
+  $archived = Join-Path $Root ('backup\applied\prts-update-' + $Ver + '.zip')
+  if (Test-Path -LiteralPath $archived) { $zip = $archived }
+}
 if (Test-Path -LiteralPath $zip) { Put-Asset $zip }
 
 Say ''

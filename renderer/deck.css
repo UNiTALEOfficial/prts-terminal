@@ -937,12 +937,14 @@ body.ark-ui .sidebar::-webkit-scrollbar,
 body.ark-ui .hud::-webkit-scrollbar,
 body.ark-ui .op-list::-webkit-scrollbar,
 body.ark-ui .sys-log::-webkit-scrollbar,
+body.ark-ui .dlg-body::-webkit-scrollbar,
 body.ark-ui .mp-list::-webkit-scrollbar { width: 6px; height: 6px; }
 body.ark-ui .feed::-webkit-scrollbar-track,
 body.ark-ui .sidebar::-webkit-scrollbar-track,
 body.ark-ui .hud::-webkit-scrollbar-track,
 body.ark-ui .op-list::-webkit-scrollbar-track,
 body.ark-ui .sys-log::-webkit-scrollbar-track,
+body.ark-ui .dlg-body::-webkit-scrollbar-track,
 body.ark-ui .mp-list::-webkit-scrollbar-track {
   background: transparent;
   border-left: 1px solid var(--line-soft);
@@ -952,6 +954,7 @@ body.ark-ui .sidebar::-webkit-scrollbar-thumb,
 body.ark-ui .hud::-webkit-scrollbar-thumb,
 body.ark-ui .op-list::-webkit-scrollbar-thumb,
 body.ark-ui .sys-log::-webkit-scrollbar-thumb,
+body.ark-ui .dlg-body::-webkit-scrollbar-thumb,
 body.ark-ui .mp-list::-webkit-scrollbar-thumb {
   background: linear-gradient(180deg, rgba(var(--amber-rgb), .40), var(--line) 62%);
   border-radius: 0;
@@ -961,6 +964,7 @@ body.ark-ui .sidebar::-webkit-scrollbar-thumb:hover,
 body.ark-ui .hud::-webkit-scrollbar-thumb:hover,
 body.ark-ui .op-list::-webkit-scrollbar-thumb:hover,
 body.ark-ui .sys-log::-webkit-scrollbar-thumb:hover,
+body.ark-ui .dlg-body::-webkit-scrollbar-thumb:hover,
 body.ark-ui .mp-list::-webkit-scrollbar-thumb:hover {
   background: linear-gradient(180deg, var(--amber), rgba(var(--amber-rgb), .30));
 }

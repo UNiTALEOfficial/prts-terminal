@@ -365,7 +365,9 @@ try {
       }
     }
     foreach ($k in $Keep) {
-      if ($Dirs -contains $k -or $k -eq 'VERSION') { continue }
+      # update.bat 正在被这次更新的 cmd 逐行读取，覆盖它会让后半段（写完成标记、
+      # pause）读到错位的内容。它统一走下面的 .new 方案，下次启动时替换。
+      if ($Dirs -contains $k -or $k -eq 'VERSION' -or $k -eq 'update.bat') { continue }
       $s = Join-Path $src $k
       if (Test-Path -LiteralPath $s) { Copy-Item -LiteralPath $s -Destination $Root -Force }
     }

@@ -294,7 +294,7 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .grow { flex: 1; }
 .perm-select { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--bone-3); }
 .perm-select select, .form select { background: var(--ink-2); border: 1px solid var(--line); padding: 3px 6px; color: var(--bone-2); outline: none; }
-.perm-select select.danger { border-color: var(--red); color: #ffb3ad; }
+.perm-select select.danger { border-color: var(--red); color: var(--danger-ink); }
 .btn-exec { display: inline-flex; align-items: center; gap: 10px; padding: 6px 18px 6px 16px; background: var(--amber); color: #14140f; font-weight: 700; transition: filter var(--t), opacity var(--t);
   clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%); }
 .btn-exec small { color: #4a3a12 !important; }
@@ -302,7 +302,7 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .btn-exec:hover { filter: brightness(1.08); }
 .btn-exec:disabled { opacity: .35; cursor: not-allowed; filter: none; }
 .btn-exec.sm { padding: 5px 16px; }
-.btn-abort { display: inline-flex; align-items: center; padding: 6px 16px; border: 1px solid var(--red); color: #ffb3ad; background: rgba(226,72,63,.08); }
+.btn-abort { display: inline-flex; align-items: center; padding: 6px 16px; border: 1px solid var(--red); color: var(--danger-ink); background: rgba(226,72,63,.08); }
 .btn-abort:hover { background: var(--red); color: #fff; }
 .btn-abort:hover small { color: #ffd9d6; }
 
@@ -375,7 +375,7 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .upd-notes li { margin: 2px 0; }
 .req pre { margin: 0; background: var(--code-bg); border: 1px solid var(--line); padding: 10px 12px; font: 12px/1.55 var(--f-mono); white-space: pre-wrap; word-break: break-all; max-height: 46vh; overflow: auto; color: var(--bone-2); }
 .btn-deny { padding: 6px 16px; border: 1px solid var(--line); color: var(--bone-2); }
-.btn-deny:hover { border-color: var(--red); color: #ffb3ad; }
+.btn-deny:hover { border-color: var(--red); color: var(--danger-ink); }
 .q-block { margin-bottom: 16px; }
 .q-block h4 { margin: 0 0 4px; font-size: 14px; }
 .q-block .q-chip { font-size: 11px; color: var(--bone-3); margin-left: 6px; font-weight: 400; }
@@ -402,7 +402,7 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .inline-pick button { margin-top: 4px; }
 .test-out { font-size: 12px; color: var(--bone-3); font-family: var(--f-mono); white-space: pre-wrap; word-break: break-all; max-height: 90px; overflow: auto; flex: 1; }
 .test-out.ok { color: var(--green); }
-.test-out.err { color: #ff9d96; }
+.test-out.err { color: var(--danger-ink); }
 
 .toast { position: fixed; bottom: 28px; left: 50%; transform: translateX(-50%); z-index: 60; background: var(--chip-bg); color: var(--chip-fg); padding: 7px 18px; font-size: 13px; font-weight: 600; animation: rise .2s ease;
   clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%); }
@@ -570,7 +570,7 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .mp-head svg { width: 14px; height: 14px; fill: none; stroke: var(--bone-3); stroke-width: 1.4; flex: none; }
 .mp-head input { flex: 1; min-width: 0; background: transparent; border: 0; outline: 0; font-size: 13px; color: var(--bone); }
 .mp-count { font: 600 10.5px/1 var(--f-tech); letter-spacing: .12em; color: var(--bone-3); text-transform: uppercase; white-space: nowrap; }
-.mp-list { overflow-y: auto; padding: 4px 6px 8px; min-height: 0; }
+.mp-list { overflow-y: auto; padding: 4px 6px 10px; min-height: 0; }
 .mp-group { margin-top: 6px; }
 .mp-gh { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; padding: 6px 8px; background: var(--pop-bg); }
 .mp-gh i { width: 3px; height: 11px; background: var(--amber); }
@@ -612,13 +612,13 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .pv-name { font-size: 14px; }
 .pv-vendor { font-size: 11px; padding: 1px 7px; background: var(--ink-3); color: var(--bone-2); }
 .pv-btns { margin-left: auto; display: flex; gap: 6px; }
-.btn-ghost.danger:hover { border-color: var(--red); color: #ffb3ad; }
+.btn-ghost.danger:hover { border-color: var(--red); color: var(--danger-ink); }
 .pv-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: 11.5px; color: var(--bone-3); }
 .pv-url { font-family: var(--f-mono); color: var(--bone-2); }
 .pv-fams { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .pv-fam { font-size: 11px; padding: 1px 8px 1px 6px; border: 1px solid color-mix(in srgb, var(--c) 45%, transparent); color: var(--c); }
 .pv-fam::before { content: "◆ "; font-size: 8px; vertical-align: 1px; }
-.pv-err { margin-top: 6px; font-size: 12px; color: #ff9d96; word-break: break-all; }
+.pv-err { margin-top: 6px; font-size: 12px; color: var(--danger-ink); word-break: break-all; }
 .pv-add { display: flex; gap: 6px; margin-top: 8px; }
 .pv-add input { flex: 1; margin: 0 !important; padding: 4px 8px !important; font-size: 12px !important; font-family: var(--f-mono) !important; }
 .prov-edit { padding: 12px; margin-bottom: 10px; border: 1px solid var(--amber-d); background: rgba(var(--amber-rgb),.03); animation: popIn .25s ease; }
@@ -878,7 +878,7 @@ body[data-fx="off"] .composer::after, body[data-fx="off"] .fx-ripple { display: 
 .ob-side { display: flex; flex-direction: column; gap: 6px; font: 600 12px/1 var(--f-tech); letter-spacing: .16em; color: var(--bone-3); }
 .ob-side i { font-style: normal; font-size: 26px; color: var(--ink-3); display: inline-block; margin-right: 4px; }
 .ob-side i.on { color: var(--amber); text-shadow: 0 0 14px rgba(var(--amber-rgb),.8); animation: starIn .45s cubic-bezier(.2,.8,.2,1.6) both; }
-.op-banner.fail .ob-main b { color: #ff9d96; text-shadow: 0 0 22px rgba(226,72,63,.5); }
+.op-banner.fail .ob-main b { color: var(--danger-ink); text-shadow: 0 0 22px rgba(226,72,63,.5); }
 .op-banner.fail .ob-main small { color: var(--red); }
 .op-banner.fail .ob-stripe { background: repeating-linear-gradient(-45deg, var(--red) 0 8px, transparent 8px 16px); background-size: 22.6px 14px; }
 .op-banner.fail .ob-band::before, .op-banner.fail .ob-band::after { background: linear-gradient(90deg, transparent, var(--red) 20%, var(--red) 80%, transparent); }
@@ -1005,7 +1005,9 @@ html::before { display: none !important; }                     /* 光标网格�
 .zp-item .zp-ico { grid-row: 1 / 3; width: 15px; height: 15px; fill: none; stroke: var(--cyan); stroke-width: 1.2; stroke-linejoin: round; }
 .zp-item .mp-id { }
 .zp-item:focus { outline: none; }
-.zone-pop .mp-foot span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 脚注不再单行截断：锁定时是整句提示，允许在自己的格里折成两行，链接保持在右侧 */
+.zone-pop .mp-foot span { flex: 1 1 auto; min-width: 0; white-space: normal; overflow: visible; }
+.zone-pop .mp-foot .mp-link { flex: none; }
 body[data-fx="normal"] .btn-zone::after, body[data-fx="off"] .btn-zone::after { display: none; }
 @media (max-width: 1240px) { .btn-zone { min-width: 100px; max-width: 160px; } }
 .cmp-bar #attachBtn, .cmp-bar .perm-select { flex: none; }
@@ -1098,10 +1100,12 @@ body.booting .titlebar *, body.booting .shell *, body.booting .titlebar, body.bo
   color-scheme: dark;
   --ink-0: #08080a; --ink-1: #101012; --ink-2: #16161a; --ink-3: #232328;
   --line: rgba(236,233,225,.26); --line-soft: rgba(236,233,225,.10);
-  --bone: #f1efe9; --bone-2: #a9a79f; --bone-3: #6a6963;
+  --bone: #f1efe9; --bone-2: #a9a79f; --bone-3: #7d7b74;
   --amber: #f0a12a; --amber-ink: #ffb95c; --amber-d: #4a3208; --amber-plate: #a8631a;
   --cyan: #8db9c9; --cyan-ink: #a9d3e0; --cyan-d: #2a4a55;
   --red: #e5534a; --green: #5cc98a;
+  /* 危险操作的文字色：深色主题用浅粉压在暗底上，浅色主题用 --red 本身 */
+  --danger-ink: #ffb3ad;
   --code-bg: #0b0b0d; --pop-bg: #141417; --scrim: rgba(2,2,3,.82);
   --chip-bg: #f1efe9; --chip-fg: #0b0b0c;
   --head-bg: #f1efe9; --head-fg: #0b0b0c;
@@ -1115,10 +1119,11 @@ body[data-theme="light"] {
   color-scheme: light;
   --ink-0: #dedcd5; --ink-1: #efede8; --ink-2: #fbfaf6; --ink-3: #e3e1da;
   --line: rgba(18,18,14,.30); --line-soft: rgba(18,18,14,.12);
-  --bone: #14140f; --bone-2: #4a4942; --bone-3: #86847b;
+  --bone: #14140f; --bone-2: #4a4942; --bone-3: #75736a;
   --amber: #ee9f1d; --amber-ink: #a56000; --amber-d: #e8d3ac; --amber-plate: #a56000;
   --cyan: #3d7b92; --cyan-ink: #2b6579; --cyan-d: #b7d0da;
   --red: #bf3328; --green: #1d7a45;
+  --danger-ink: #bf3328;
   --code-bg: #17171a; --pop-bg: #fbfaf6; --scrim: rgba(26,26,21,.42);
   --chip-bg: #14140f; --chip-fg: #fbfaf6;
   --head-bg: #14140f; --head-fg: #fbfaf6;
@@ -2390,6 +2395,13 @@ body[data-fx="normal"] .shell .stage::after { opacity: 0 !important; }
 body[data-fx="off"] .shell .op-item.running:not(.active) { background: transparent; }
 body[data-fx="off"] .shell .stage-head::after { animation: none !important; }
 
+/* ---------- 美术检查补丁（2026-12-10） ---------- */
+/* 浅色纸面上的表头原本和纸面同色，整行没有分区感 */
+body[data-theme="light"] .md th { background: rgba(20, 20, 15, .045); }
+
+/* 危险按钮静止态就该看得出来是危险操作，不要只在悬停时变红 */
+.btn-ghost.danger { color: var(--danger-ink); border-color: color-mix(in srgb, var(--red) 34%, var(--line)); }
+
 /* =========================================================
    PRTS 流体玻璃（3.8.0）
    设置 → 人格与外观 → 界面质感。
@@ -2902,6 +2914,18 @@ body[data-glass="fluid"][data-fx="off"].ark-ui .shell .hud-card > .hc-scan {
 }
 body[data-glass="fluid"][data-fx="off"].ark-ui .titlebar .tb-hazard,
 body[data-glass="fluid"][data-fx="off"].ark-ui .titlebar .tb-bar { animation: none !important; }
+
+/* ---------- 美术检查补丁（2026-12-10） ----------
+   theme.css 为了「实色/黑色仪表轨」把 .mdl-pop/.zone-pop/.op-menu 的
+   backdrop-filter 一刀切成 none !important，流体档的 26px 磨砂也跟着没了，
+   弹层只剩半透明底，底层正文直接穿透成「文字叠文字」。
+   这里用更高权重把它加回来；solid 仍由 styles.css 保持无模糊。 */
+body[data-glass="fluid"] .mdl-pop,
+body[data-glass="fluid"] .zone-pop,
+body[data-glass="fluid"] .op-menu {
+  -webkit-backdrop-filter: blur(26px) saturate(1.4) !important;
+  backdrop-filter: blur(26px) saturate(1.4) !important;
+}
 
 /* =========================================================
    PRTS 4.0 · 指挥甲板（deck.css）
@@ -3842,12 +3866,14 @@ body.ark-ui .sidebar::-webkit-scrollbar,
 body.ark-ui .hud::-webkit-scrollbar,
 body.ark-ui .op-list::-webkit-scrollbar,
 body.ark-ui .sys-log::-webkit-scrollbar,
+body.ark-ui .dlg-body::-webkit-scrollbar,
 body.ark-ui .mp-list::-webkit-scrollbar { width: 6px; height: 6px; }
 body.ark-ui .feed::-webkit-scrollbar-track,
 body.ark-ui .sidebar::-webkit-scrollbar-track,
 body.ark-ui .hud::-webkit-scrollbar-track,
 body.ark-ui .op-list::-webkit-scrollbar-track,
 body.ark-ui .sys-log::-webkit-scrollbar-track,
+body.ark-ui .dlg-body::-webkit-scrollbar-track,
 body.ark-ui .mp-list::-webkit-scrollbar-track {
   background: transparent;
   border-left: 1px solid var(--line-soft);
@@ -3857,6 +3883,7 @@ body.ark-ui .sidebar::-webkit-scrollbar-thumb,
 body.ark-ui .hud::-webkit-scrollbar-thumb,
 body.ark-ui .op-list::-webkit-scrollbar-thumb,
 body.ark-ui .sys-log::-webkit-scrollbar-thumb,
+body.ark-ui .dlg-body::-webkit-scrollbar-thumb,
 body.ark-ui .mp-list::-webkit-scrollbar-thumb {
   background: linear-gradient(180deg, rgba(var(--amber-rgb), .40), var(--line) 62%);
   border-radius: 0;
@@ -3866,6 +3893,7 @@ body.ark-ui .sidebar::-webkit-scrollbar-thumb:hover,
 body.ark-ui .hud::-webkit-scrollbar-thumb:hover,
 body.ark-ui .op-list::-webkit-scrollbar-thumb:hover,
 body.ark-ui .sys-log::-webkit-scrollbar-thumb:hover,
+body.ark-ui .dlg-body::-webkit-scrollbar-thumb:hover,
 body.ark-ui .mp-list::-webkit-scrollbar-thumb:hover {
   background: linear-gradient(180deg, var(--amber), rgba(var(--amber-rgb), .30));
 }
@@ -4316,8 +4344,8 @@ body.ark-ui .sidebar .op-item.active {
 }
 body.ark-ui .sidebar .op-item.active::before { color: #0b0b0c; opacity: .22; }
 body.ark-ui .sidebar .op-item.active .t { color: #0b0b0c; }
-body.ark-ui .sidebar .op-item.active .when { color: rgba(11, 11, 12, .62); }
-body.ark-ui .sidebar .op-item.active .code { color: rgba(11, 11, 12, .58) !important; }
+body.ark-ui .sidebar .op-item.active .when { color: rgba(11, 11, 12, .75); }
+body.ark-ui .sidebar .op-item.active .code { color: rgba(11, 11, 12, .72) !important; }
 body.ark-ui .sidebar .op-item.active .more { color: rgba(11, 11, 12, .55); }
 body.ark-ui .sidebar .op-item.active .zone-tag {
   color: #0b0b0c;
@@ -6165,7 +6193,9 @@ body[data-glass="liquid"][data-theme="light"] .dialog,
 body[data-glass="liquid"][data-theme="light"] .mdl-pop,
 body[data-glass="liquid"][data-theme="light"] .zone-pop,
 body[data-glass="liquid"][data-theme="light"] .op-menu {
-  background: linear-gradient(150deg, rgba(255, 255, 255, .96), rgba(255, 255, 255, .72)) !important;
+  /* 最后那层必须是实色：玻璃引擎取的是 backgroundColor，纯渐变会被当成透明，
+     于是浅色弹窗退回到遮罩灰（surfaceOf 读到 .layer 的 scrim），整块发灰。 */
+  background: linear-gradient(150deg, rgba(255, 255, 255, .96), rgba(255, 255, 255, .72)), rgba(255, 255, 255, .92) !important;
   border-color: rgba(255, 255, 255, .98) !important;
 }
 body[data-glass="liquid"][data-theme="light"] .tool {
@@ -6228,6 +6258,9 @@ body[data-glass="liquid"] .stage-head { overflow: hidden; }
 body[data-glass="liquid"] .op-menu { overflow: hidden; }
 /* 指令框裁掉顶部线 / 扫描带在圆角外的部分；模型/区域弹层打开时已挂到 body */
 body[data-glass="liquid"] .composer { overflow: hidden; }
+/* 指令框原来四角的括号臂是按 12–14px 切角画的，跨过 20px 圆弧会被裁成碎线，
+   液态下直接不画这两个装饰。 */
+body[data-glass="liquid"] .composer > :is(.brk, .cmp-brk) { display: none; }
 
 /* 指令框顶部黑头 / 进度条 / 装饰线贴合 20px 圆角 */
 body[data-glass="liquid"] .cmp-head { border-radius: 19px 19px 0 0 !important; }
@@ -6723,7 +6756,7 @@ body[data-glass="liquid"] .zp-cur i { border-radius: 4px !important; }
           <div class="mp-foot">
             <span id="zpNote"></span>
             <button type="button" id="zpOpen" class="mp-link">在资源管理器中打开</button>
-            <button type="button" id="zpPick" class="mp-link">选择其他文件夹…</button>
+            <button type="button" id="zpPick" class="mp-link">选择其他文件夹……</button>
           </div>
         </div>
         <button type="button" id="attachBtn" class="btn-ghost sm" title="附加文件">
@@ -6745,7 +6778,7 @@ body[data-glass="liquid"] .zp-cur i { border-radius: 4px !important; }
             <i class="mdl-dot" id="modelDot"></i>
             <span class="mdl-txt"><b id="modelName">选择模型</b><small id="modelProv">Model</small></span>
             <span class="mdl-eff" id="modelEff" hidden></span>
-            <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 6.5L5 3.5l3 3"/></svg>
+            <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5L5 6.5l3-3"/></svg>
           </button>
           <div id="modelPop" class="mdl-pop" hidden role="listbox">
             <div class="mp-head">
@@ -14025,10 +14058,10 @@ var LGSN = (() => {
     // overflow:false：这四个浮层在液态下都有 20px 圆角，宿主必须保持
     // overflow:hidden 才能把标题黑带 / 条纹 / 画布那圈斜面裁进圆角里。
     // 以前默认把它改成 visible，结果直角全露在外面，还多出一圈发白的边。
-    ['.dialog', { material: 'tinted', tint: 0.55, overflow: false }],
-    ['.mdl-pop', { material: 'tinted', tint: 0.55, overflow: false }],
-    ['.zone-pop', { material: 'tinted', tint: 0.55, overflow: false }],
-    ['.op-menu', { material: 'tinted', tint: 0.55, overflow: false }],
+    ['.dialog', { material: 'tinted', tint: 0.55, overflow: false, unit: 1 }],
+    ['.mdl-pop', { material: 'tinted', tint: 0.55, overflow: false, unit: 1 }],
+    ['.zone-pop', { material: 'tinted', tint: 0.55, overflow: false, unit: 1 }],
+    ['.op-menu', { material: 'tinted', tint: 0.55, overflow: false, unit: 1 }],
   ];
 
   const views = new Set();
@@ -14490,7 +14523,11 @@ var LGSN = (() => {
     if (d.toDateString() === n.toDateString()) return fmtTime(t);
     return pad(d.getMonth() + 1) + '/' + pad(d.getDate());
   };
-  const fmtNum = (n) => (n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e4 ? (n / 1e3).toFixed(1) + 'K' : String(n || 0));
+  const fmtNum = (n) => {
+    if (n >= 1e6) { const v = n / 1e6; return (v % 1 ? v.toFixed(2) : v.toFixed(0)) + 'M'; }
+    if (n >= 1e4) { const v = n / 1e3; return (v % 1 ? v.toFixed(1) : v.toFixed(0)) + 'K'; }
+    return String(n || 0);
+  };
 
   // ---------------- 用量口径 ----------------
   // 老会话存下来的 usage 可能缺字段，读进来先补齐，免得渲染时到处 undefined。
@@ -16501,7 +16538,7 @@ var LGSN = (() => {
     zoneItems = recentZones();
     $('zpCount').textContent = zoneItems.length + ' RECENT';
     if (!zoneItems.length) {
-      list.innerHTML = '<div class="mp-none">还没有使用过的文件夹。点「选择其他文件夹…」。</div>';
+      list.innerHTML = '<div class="mp-none">还没有使用过的文件夹。点「选择其他文件夹……」。</div>';
       return;
     }
     zoneHot = Math.max(0, zoneItems.findIndex((p) => zoneKey(p) === zoneKey(cur)));

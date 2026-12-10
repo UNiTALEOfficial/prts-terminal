@@ -312,8 +312,8 @@ body.ark-ui .sidebar .op-item.active {
 }
 body.ark-ui .sidebar .op-item.active::before { color: #0b0b0c; opacity: .22; }
 body.ark-ui .sidebar .op-item.active .t { color: #0b0b0c; }
-body.ark-ui .sidebar .op-item.active .when { color: rgba(11, 11, 12, .62); }
-body.ark-ui .sidebar .op-item.active .code { color: rgba(11, 11, 12, .58) !important; }
+body.ark-ui .sidebar .op-item.active .when { color: rgba(11, 11, 12, .75); }
+body.ark-ui .sidebar .op-item.active .code { color: rgba(11, 11, 12, .72) !important; }
 body.ark-ui .sidebar .op-item.active .more { color: rgba(11, 11, 12, .55); }
 body.ark-ui .sidebar .op-item.active .zone-tag {
   color: #0b0b0c;
