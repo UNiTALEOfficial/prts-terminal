@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "comment": "上传/打包共用的用户资源排除规则。github-sync.ps1 与 _reltools/mkupd.py 都读取本文件；真实用户内容与测试假密钥不进上传/打包。",
+  "excludeDirs": ["node_modules", "backup", "sounds", ".git", "dist", "build", "release", "out", ".cache", ".vscode"],
+  "excludeNames": [
+    "update.bat.new", ".needs-npm", "Thumbs.db", "desktop.ini", ".sync-state.json", ".sync-result.json",
+    "prts-update-*.zip", "*.lnk", "*.log", "*.tmp", "*.bak", "*.old", "*.pyc", "~$*"
+  ],
+  "excludeExt": [
+    ".mp3", ".ogg", ".m4a", ".wav", ".flac", ".opus", ".aac",
+    ".ttf", ".otf", ".ttc", ".woff", ".woff2", ".eot",
+    ".key", ".pem", ".p12", ".pfx", ".cer", ".crt",
+    ".env"
+  ],
+  "excludeGlobs": [
+    ".env", ".env.*", "id_rsa*", "id_ed25519*", "fake-key*", "fake_key*", "*fake*key*", "*假密钥*",
+    "*secret*.txt", "*token*.txt", "*credential*.txt", "*password*.txt",
+    "*.failed-*"
+  ],
+  "excludeRel": ["renderer/fonts/*"],
+  "keepRel": ["renderer/fonts/放字体到这里.txt"]
+}

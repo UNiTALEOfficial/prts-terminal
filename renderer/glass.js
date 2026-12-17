@@ -130,9 +130,15 @@
     c.fillRect(0, 0, W, H);
   }
 
+  function aurStopped() {
+    const b = document.body;
+    if (!b || b.dataset.fx === 'off' || b.classList.contains('fx-lite') || document.hidden) return true;
+    try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; }
+  }
+
   function aurLoop(ts) {
-    // 动效关掉时只保留一张静态极光，不再逐帧重画
-    if (document.body.dataset.fx === 'off') { AUR.raf = 0; return; }
+    // 动效关掉 / 轻量 / 页面隐藏 / 系统要求减少动态效果时只保留一张静态极光，不再逐帧重画
+    if (aurStopped()) { AUR.raf = 0; return; }
     AUR.raf = requestAnimationFrame(aurLoop);
     if (ts - AUR.last < 70) return;
     AUR.last = ts;
@@ -152,10 +158,21 @@
   function syncAurora() {
     if (!auroraWanted()) { stopAurora(); return; }
     // 动效从关到开、或主题切换后画布尺寸变了：重画一帧；没有循环就重新起
-    drawAurora(performance.now());
-    if (!AUR.on) AUR.on = true;
-    if (!AUR.raf) AUR.raf = requestAnimationFrame(aurLoop);
+    if (!AUR.on) { drawAurora(performance.now()); AUR.on = true; }
+    if (!AUR.raf && !aurStopped()) AUR.raf = requestAnimationFrame(aurLoop);
+    else if (aurStopped()) { drawAurora(performance.now()); }
   }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { if (AUR.raf) { cancelAnimationFrame(AUR.raf); AUR.raf = 0; } }
+    else if (auroraWanted()) syncAurora();
+    if (!document.hidden && window.PRTSGlass && typeof window.PRTSGlass.refresh === 'function') {
+      try { window.PRTSGlass.refresh(); } catch (e) {}
+    }
+  });
+  window.addEventListener('resize', () => {
+    if (AUR.on && !document.hidden && auroraWanted() && !aurStopped()) drawAurora(performance.now());
+  });
 
   // 玻璃背后就是极光：直接从 #lgAurora 截一块贴到背景画布上。
   // 坐标都是 CSS 像素，极光画布本身就是 1:1 的窗口尺寸。

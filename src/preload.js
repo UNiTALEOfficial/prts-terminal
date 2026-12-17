@@ -2,6 +2,12 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const inv = (ch, ...a) => ipcRenderer.invoke(ch, ...a);
+// 所有订阅都返回取消订阅函数，避免页面重载/重新初始化时监听器越积越多
+function sub(ch, cb) {
+  const listener = (_e, payload) => cb(payload);
+  ipcRenderer.on(ch, listener);
+  return () => { try { ipcRenderer.removeListener(ch, listener); } catch { /* ignore */ } };
+}
 
 contextBridge.exposeInMainWorld('prts', {
   isDemo: false,
@@ -10,7 +16,7 @@ contextBridge.exposeInMainWorld('prts', {
     toggleMax: () => inv('win:toggleMax'),
     close: () => inv('win:close'),
     flash: () => inv('win:flash'),
-    onState: (cb) => ipcRenderer.on('win:state', (_e, s) => cb(s))
+    onState: (cb) => sub('win:state', cb)
   },
   app: {
     info: () => inv('app:info'),
@@ -18,24 +24,29 @@ contextBridge.exposeInMainWorld('prts', {
     quit: () => inv('app:quit'),
     hideToTray: () => inv('app:hideToTray'),
     reportRuns: (n) => inv('win:runs', n),
+    reportAborting: (v) => inv('win:aborting', v),
     policy: () => inv('win:policy'),
-    onPolicy: (cb) => ipcRenderer.on('win:policy', (_e, s) => cb(s)),
-    onToast: (cb) => ipcRenderer.on('toast', (_e, t) => cb(t))
+    onPolicy: (cb) => sub('win:policy', cb),
+    onToast: (cb) => sub('toast', cb),
+    onQuitRequest: (cb) => sub('app:quit-request', cb),
+    onQuitCancel: (cb) => sub('app:quit-cancel', cb),
+    quitReady: (result) => inv('app:quit-ready', result || {})
   },
   zones: {
-    onHealed: (cb) => ipcRenderer.on('zones:healed', (_e, payload) => cb(payload)),
-    onSuggested: (cb) => ipcRenderer.on('zones:suggested', (_e, list) => cb(list)),
+    onHealed: (cb) => sub('zones:healed', cb),
+    onSuggested: (cb) => sub('zones:suggested', cb),
     suggest: (cwd) => inv('zones:suggest', cwd),
     confirm: (opts) => inv('zones:confirm', opts)
   },
   config: {
     get: () => inv('config:get'),
-    set: (patch) => inv('config:set', patch)
+    set: (patch) => inv('config:set', patch),
+    recover: () => inv('config:recover')
   },
   update: {
     check: () => inv('update:check'),
     open: (url) => inv('update:open', url),
-    onAvailable: (cb) => ipcRenderer.on('update:available', (_e, info) => cb(info))
+    onAvailable: (cb) => sub('update:available', cb)
   },
   providers: {
     save: (d) => inv('providers:save', d),
@@ -53,6 +64,7 @@ contextBridge.exposeInMainWorld('prts', {
     dirsExist: (list) => inv('fs:dirsExist', list),
     saveAttachment: (name, bytes) => inv('fs:saveAttachment', { name, bytes }),
     thumb: (p) => inv('fs:thumb', p),
+    thumbClear: () => inv('fs:thumbClear'),
     pathForFile: (file) => { try { return webUtils.getPathForFile(file); } catch { return ''; } }
   },
   memory: {
@@ -70,6 +82,6 @@ contextBridge.exposeInMainWorld('prts', {
     start: (payload) => inv('agent:start', payload),
     stop: (runId) => inv('agent:stop', runId),
     reply: (runId, reqId, result) => inv('agent:reply', { runId, reqId, result }),
-    onEvent: (cb) => ipcRenderer.on('agent:event', (_e, ev) => cb(ev))
+    onEvent: (cb) => sub('agent:event', cb)
   }
 });

@@ -1,5 +1,5 @@
 ﻿# PRTS Terminal 更新器：由 update.bat / rollback.bat 调用
-param([string]$Zip = '', [switch]$Rollback, [switch]$Force, [string]$RootDir = '')
+param([string]$Zip = '', [switch]$Rollback, [switch]$Force, [string]$RootDir = '', [string]$ExpectedSha256 = '')
 $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
 $Root = if ($RootDir) { $RootDir.TrimEnd('\') } else { (Split-Path -Parent $PSScriptRoot).TrimEnd('\') }
@@ -19,6 +19,7 @@ if (-not $RootDir) {
     if ($Zip) { $a += @('-Zip', $Zip) }
     if ($Rollback) { $a += '-Rollback' }
     if ($Force) { $a += '-Force' }
+    if ($ExpectedSha256) { $a += @('-ExpectedSha256', $ExpectedSha256) }
     & powershell.exe @a
     $code = $LASTEXITCODE
     Remove-Item -LiteralPath $self -Force -ErrorAction SilentlyContinue
@@ -30,7 +31,7 @@ if (-not $RootDir) {
 $Backup = Join-Path $Root 'backup'
 $NpmFlag = Join-Path $Root '.needs-npm'
 # 只有这些会被更新 / 备份 / 回滚；node_modules、backup 和用户的其他文件一律不碰
-$Keep = @('src', 'renderer', 'tools', 'docs', 'package.json', 'README.md', '启动PRTS.bat', 'rollback.bat', '上传到GitHub.bat', 'PRTS-界面预览.html', 'VERSION', 'update-manifest.json', 'prts.ico', '.gitignore', '.gitattributes')
+$Keep = @('src', 'renderer', 'tools', 'docs', 'package.json', 'package-lock.json', 'README.md', '启动PRTS.bat', 'rollback.bat', '上传到GitHub.bat', 'update.bat', 'PRTS-界面预览.html', 'VERSION', 'update-manifest.json', 'prts.ico', '.gitignore', '.gitattributes')
 $Dirs = @('src', 'renderer', 'tools', 'docs')
 $Utf8NoBom = New-Object Text.UTF8Encoding $false
 
@@ -130,24 +131,50 @@ function NeedElevation {
 # CIM 的 ExecutablePath / CommandLine 在跨完整性级别时同样可能是空的（管理员进程
 # 对普通权限的查询只回 PID），所以空的时候再用 QueryFullProcessImageName 补一次。
 function PrtsProcs {
-  $prefix = $Root + ''
+  $el = [IO.Path]::GetFullPath((Join-Path $Root 'node_modules\electron\dist\electron.exe'))
+  $rootFull = [IO.Path]::GetFullPath($Root).TrimEnd('\')
   Get-CimInstance Win32_Process -Filter "Name='electron.exe'" -ErrorAction SilentlyContinue | Where-Object {
     $exe = [string]$_.ExecutablePath
     if (-not $exe) { try { $exe = [string][PrtsProbe.Win]::ImagePath([int]$_.ProcessId) } catch { $exe = '' } }
-    if ($exe) { return $exe.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) }
+    if ($exe) {
+      try { return ([IO.Path]::GetFullPath($exe) -ieq $el) } catch { return $false }
+    }
+    # 拿不到可执行路径时的兜底：命令行必须明确来自本目录的 electron.exe（带路径边界），
+    # 不能用 StartsWith 泛匹配，否则同名父目录下的别的 PRTS 也会被算进来。
     $cl = [string]$_.CommandLine
-    return ($cl -and $cl.IndexOf($prefix, [StringComparison]::OrdinalIgnoreCase) -ge 0)
+    if (-not $cl) { return $false }
+    if ($cl.IndexOf($el, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
+    return ($cl.IndexOf('"' + $rootFull + '"', [StringComparison]::OrdinalIgnoreCase) -ge 0)
   }
 }
-function StopPrts {
-  $procs = @(PrtsProcs)
-  if (-not $procs.Count) { return $true }
-  Say '> 正在关闭运行中的 PRTS……' 'Yellow'
-  foreach ($p in $procs) {
+function Ask-KillPrts {
+  $ans = Read-Host 'PRTS 没有响应退出请求。输入 y 强制关闭（未保存的内容可能丢失），直接回车中止更新'
+  if ($ans -notmatch '^[yY]') { return $false }
+  foreach ($p in @(PrtsProcs)) {
     try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop }
     catch { try { & taskkill.exe /F /T /PID $p.ProcessId 2>$null | Out-Null } catch {} }
   }
   Start-Sleep -Milliseconds 1500
+  return $true
+}
+function StopPrts {
+  $procs = @(PrtsProcs)
+  if (-not $procs.Count) { return $true }
+  Say '> 正在请求 PRTS 保存并优雅退出……' 'Yellow'
+  # 先请求正常退出（第二个实例带 --prts-graceful-quit，主进程走保存握手后退出）
+  $el = Join-Path $Root 'node_modules\electron\dist\electron.exe'
+  if (Test-Path -LiteralPath $el) {
+    try {
+      Start-Process -FilePath $el -ArgumentList @(('"' + $Root + '"'), '--prts-graceful-quit') -WorkingDirectory $Root -WindowStyle Hidden | Out-Null
+    } catch { }
+    $deadline = (Get-Date).AddSeconds(15)
+    while ((Get-Date) -lt $deadline) {
+      Start-Sleep -Milliseconds 500
+      if (-not @(PrtsProcs).Count) { return $true }
+    }
+  }
+  if (-not @(PrtsProcs).Count) { return $true }
+  if (-not (Ask-KillPrts)) { return $false }
   return (-not @(PrtsProcs).Count)
 }
 function ElevateSelf {
@@ -155,6 +182,7 @@ function ElevateSelf {
   if ($Zip) { $argList += @('-Zip', $Zip) }
   if ($Rollback) { $argList += '-Rollback' }
   if ($Force) { $argList += '-Force' }
+  if ($ExpectedSha256) { $argList += @('-ExpectedSha256', $ExpectedSha256) }
   try { Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $argList | Out-Null; return $true } catch { return $false }
 }
 function Snapshot($tag) {
@@ -177,15 +205,33 @@ function RestoreFrom($snap) {
   }
 }
 function NpmInstall {
+  $snap = $args[0]
   Say '> 正在执行 npm install（国内镜像，可能需要几分钟）……' 'Yellow'
   [IO.File]::WriteAllText($NpmFlag, 'pending', $Utf8NoBom)
   $env:ELECTRON_MIRROR = 'https://npmmirror.com/mirrors/electron/'
   Push-Location -LiteralPath $Root
+  $bak = ''
   try {
+    $nm = Join-Path $Root 'node_modules'
+    if (Test-Path -LiteralPath $nm) {
+      $bak = Join-Path $Root ('node_modules.upd-bak-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+      Move-Item -LiteralPath $nm -Destination $bak -Force
+    }
     & npm.cmd install --registry=https://registry.npmmirror.com
     if ($LASTEXITCODE -ne 0) { throw "npm install 失败（退出码 $LASTEXITCODE）。检查网络后再双击 update.bat，会自动重试安装。" }
+    if ($bak -and (Test-Path -LiteralPath $bak)) { Remove-Item -LiteralPath $bak -Recurse -Force -ErrorAction SilentlyContinue }
+    $bak = ''
+    Remove-Item -LiteralPath $NpmFlag -Force -ErrorAction SilentlyContinue
+  } catch {
+    Say ('> 依赖安装失败，正在恢复原有依赖与源码：' + $_.Exception.Message) 'Yellow'
+    try {
+      $nm = Join-Path $Root 'node_modules'
+      if (Test-Path -LiteralPath $nm) { Remove-Item -LiteralPath $nm -Recurse -Force -ErrorAction SilentlyContinue }
+      if ($bak -and (Test-Path -LiteralPath $bak)) { Move-Item -LiteralPath $bak -Destination $nm -Force }
+      if ($snap -and (Test-Path -LiteralPath $snap)) { RestoreFrom $snap }
+    } catch { }
+    throw
   } finally { Pop-Location }
-  Remove-Item -LiteralPath $NpmFlag -Force -ErrorAction SilentlyContinue
 }
 # 博士双击的是这几个快捷方式（.bat 自己没法带图标，只能靠 .lnk）。
 # 每次更新后重建一遍：路径、图标都跟着 $Root 走，换盘符也不会失效。
@@ -268,7 +314,7 @@ if ((Test-Path -LiteralPath $NpmFlag) -and -not $Rollback) {
     Say '关不掉还在运行的 PRTS。请先从托盘完全退出它（托盘图标右键 → 退出），再运行 update.bat。' 'Red'
     exit 1
   }
-  NpmInstall
+  NpmInstall ($null)
   if (-not $Zip) { Say '[ OK ] 依赖已补装完成。' 'Green' }
 }
 
@@ -285,7 +331,7 @@ if ($Rollback) {
   RestoreFrom $last.FullName
   $ub = Join-Path $last.FullName 'update.bat'
   if (Test-Path -LiteralPath $ub) { Copy-Item -LiteralPath $ub -Destination (Join-Path $Root 'update.bat.new') -Force }
-  if ((DepsHash $Root) -ne $before) { NpmInstall }
+  if ((DepsHash $Root) -ne $before) { NpmInstall ($null) }
   Remove-Item -LiteralPath $last.FullName -Recurse -Force
   Say ('[ OK ] 已回滚，当前版本：' + (Ver)) 'Green'
   StartPrts
@@ -306,12 +352,47 @@ if (-not $Zip -or -not (Test-Path -LiteralPath $Zip)) {
   exit 1
 }
 Say ('> 更新包：' + $Zip) 'Cyan'
+$zipFull = [IO.Path]::GetFullPath($Zip)
+try {
+  $sha = (Get-FileHash -LiteralPath $zipFull -Algorithm SHA256).Hash.ToLowerInvariant()
+  Say ('  SHA256：' + $sha)
+  if ($ExpectedSha256) {
+    # 摘要只证明「文件与预期字节一致」，不等于来源可信；来源仍需博士自己确认。
+    if ($ExpectedSha256.Trim().ToLowerInvariant() -ne $sha) { throw '更新包 SHA256 与 -ExpectedSha256 不一致，拒绝安装。' }
+  }
+  $trusted = @($Root, (Join-Path $Root 'updates'), (Join-Path $env:USERPROFILE 'Downloads'), (Join-Path $env:USERPROFILE 'Desktop')) |
+    ForEach-Object { try { ([IO.Path]::GetFullPath($_)).TrimEnd('\') } catch { '' } }
+  $parentDir = [IO.Path]::GetDirectoryName($zipFull).TrimEnd('\')
+  $isTrusted = $false
+  foreach ($t in $trusted) { if ($t -and $parentDir.StartsWith($t, [StringComparison]::OrdinalIgnoreCase)) { $isTrusted = $true; break } }
+  if (-not $isTrusted) {
+    Say '  注意：这个更新包不在安装目录 / 下载 / 桌面 / updates 等常用位置。' 'Yellow'
+    $ans = Read-Host '确认这是你自己准备的可信更新包？输入 y 继续，直接回车取消'
+    if ($ans -notmatch '^[yY]') { Say '已取消。'; exit 11 }
+  }
+} catch {
+  Say ('更新包校验失败：' + $_.Exception.Message) 'Red'
+  exit 1
+}
 
 # ---------- 解压并校验 ----------
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $tmp = Join-Path $env:TEMP ('prts-update-' + [guid]::NewGuid().ToString('N'))
 try {
-  [IO.Compression.ZipFile]::ExtractToDirectory($Zip, $tmp)
+  # 先检查压缩包条目：拒绝绝对路径、盘符、.. 等路径穿越，以及异常体积
+  $za = [IO.Compression.ZipFile]::OpenRead($zipFull)
+  try {
+    $totalSize = 0L
+    foreach ($ent in $za.Entries) {
+      $en = $ent.FullName.Replace('\', '/')
+      if (-not $en -or $en.StartsWith('/') -or $en -match '^[A-Za-z]:' -or ($en -split '/') -contains '..') {
+        throw ('更新包含有不安全的路径：' + $ent.FullName)
+      }
+      $totalSize += [int64]$ent.Length
+      if ($totalSize -gt 500MB) { throw '更新包解压后体积异常（超过 500 MB）。' }
+    }
+  } finally { $za.Dispose() }
+  [IO.Compression.ZipFile]::ExtractToDirectory($zipFull, $tmp)
   $src = $tmp
   if (-not (Test-Path -LiteralPath (Join-Path $tmp 'package.json'))) {
     $inner = Get-ChildItem -LiteralPath $tmp -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'package.json') } | Select-Object -First 1
@@ -319,24 +400,32 @@ try {
   }
   $pj = Join-Path $src 'package.json'
   if (-not (Test-Path -LiteralPath $pj)) { throw '更新包格式不对：里面没有 package.json。' }
-  if ((Get-Content -LiteralPath $pj -Raw -Encoding UTF8 | ConvertFrom-Json).name -ne 'prts-terminal') { throw '这不是 PRTS Terminal 的更新包。' }
+  $pjObj = Get-Content -LiteralPath $pj -Raw -Encoding UTF8 | ConvertFrom-Json
+  if ($pjObj.name -ne 'prts-terminal') { throw '这不是 PRTS Terminal 的更新包。' }
+  foreach ($req in @('src\main.js', 'src\preload.js', 'renderer\app.js', 'renderer\index.html', 'VERSION', 'update-manifest.json')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $src $req) -PathType Leaf)) { throw ('更新包不完整：缺少 ' + $req) }
+  }
   $manifest = $null
   $mf = Join-Path $src 'update-manifest.json'
-  if (Test-Path -LiteralPath $mf) { $manifest = Get-Content -LiteralPath $mf -Raw -Encoding UTF8 | ConvertFrom-Json }
-  $newVer = if ($manifest -and $manifest.version) { [string]$manifest.version } else { '?' }
+  try { $manifest = Get-Content -LiteralPath $mf -Raw -Encoding UTF8 | ConvertFrom-Json } catch { throw ('update-manifest.json 解析失败：' + $_.Exception.Message) }
+  $newVer = [string]$manifest.version
+  $vTxt = ([string](Get-Content -LiteralPath (Join-Path $src 'VERSION') -Raw)).Trim([char]0xFEFF, ' ', "`r", "`n", "`t")
+  if (-not $newVer -or $vTxt -ne $newVer -or [string]$pjObj.version -ne $newVer) {
+    throw ('版本不一致：manifest=' + $newVer + '，VERSION=' + $vTxt + '，package.json=' + [string]$pjObj.version)
+  }
   Say ('  新版本：' + $newVer) 'Green'
   if ($manifest -and $manifest.notes) { foreach ($n in $manifest.notes) { Say ('    - ' + $n) } }
   Line
 
   # 版本相同：本机不用重装。上传/发布走单独的 上传到GitHub.bat。
-  if ($newVer -ne '?' -and (VerNum $newVer) -eq (VerNum (Ver)) -and -not $Force) {
+  if ($newVer -eq (Ver) -and -not $Force) {
     Say ('已经是 ' + $newVer + '，无需更新。') 'Cyan'
-    exit 0
+    exit 10
   }
-  if ($newVer -ne '?' -and (VerNum $newVer) -lt (VerNum (Ver)) -and -not $Force) {
+  if ((VerNum $newVer) -lt (VerNum (Ver)) -and -not $Force) {
     Say ('这个更新包（' + $newVer + '）比当前版本（' + (Ver) + '）旧。') 'Yellow'
     $ans = Read-Host '仍然要安装吗？输入 y 确认，直接回车取消'
-    if ($ans -notmatch '^[yY]') { Say '已取消。'; exit 0 }
+    if ($ans -notmatch '^[yY]') { Say '已取消。'; exit 11 }
   }
 
   # ---------- 应用（失败自动还原） ----------
@@ -391,7 +480,13 @@ try {
   if (@(PrtsProcs).Count) {
     Say '注意：还有旧进程没关掉，这次更新要等它完全退出、重新启动后才生效。' 'Yellow'
   }
-  if (-not (Test-Path -LiteralPath (Join-Path $Root 'node_modules\electron')) -or (DepsHash $Root) -ne $before) { NpmInstall } else { Say '> 依赖未变化，跳过 npm install' }
+  try {
+    if (-not (Test-Path -LiteralPath (Join-Path $Root 'node_modules\electron')) -or (DepsHash $Root) -ne $before) { NpmInstall $bk } else { Say '> 依赖未变化，跳过 npm install' }
+  } catch {
+    Say ('依赖安装失败：' + $_.Exception.Message) 'Red'
+    Say '已恢复更新前的源码与依赖。' 'Yellow'
+    exit 1
+  }
 } catch {
   Say ('更新失败：' + $_.Exception.Message) 'Red'
   exit 1

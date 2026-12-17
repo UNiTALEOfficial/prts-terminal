@@ -105,8 +105,24 @@
     ['max', '极限', 'Max', '最大思考深度，最慢也最贵']
   ];
   const BUDGET = { low: 2048, medium: 8192, high: 16384, xhigh: 32000, max: 63999 };
+  // 思考能力统一表：主进程 agent.js 与界面共用，避免两处预算漂移
+  const THINKING_CAPS = {
+    adaptive: { minMajor: 4, minMinor: 6, families: ['opus', 'sonnet', 'haiku'], types: ['adaptive'] },
+    fixed: { efforts: { low: 2048, medium: 8192, high: 16384, xhigh: 32000, max: 63999 }, type: 'enabled' },
+    disabled: { type: 'disabled' }
+  };
+  /** 与 agent.js 共用的思考选项生成：固定输入（模型/强度/旧预算）结果完全确定 */
+  function thinkingOptions(model, effort, legacyBudget) {
+    if (!effort || effort === 'auto') {
+      return legacyBudget > 0 ? { thinking: { type: 'enabled', budgetTokens: legacyBudget } } : {};
+    }
+    if (effort === 'off') return { thinking: { type: 'disabled' } };
+    if (supportsAdaptive(model)) return { thinking: { type: 'adaptive' }, effort };
+    const tokens = THINKING_CAPS.fixed.efforts[effort];
+    return { thinking: { type: 'enabled', budgetTokens: tokens || THINKING_CAPS.fixed.efforts.medium } };
+  }
 
-  const api = { pretty, family, isChat, compat, supportsAdaptive, EFFORTS, BUDGET, FAMILIES };
+  const api = { pretty, family, isChat, compat, supportsAdaptive, thinkingOptions, EFFORTS, BUDGET, THINKING_CAPS, FAMILIES };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PRTSModels = api;
 })(typeof window !== 'undefined' ? window : globalThis);

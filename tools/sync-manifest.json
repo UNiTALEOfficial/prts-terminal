@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "comment": "PRTS 源码同步的受管范围。github-sync.ps1 只上传这些路径中的源码；删除远端文件时需要上次同步清单与本清单同时覆盖。纯远端文件不动。",
+  "managedDirs": ["src", "renderer", "tools", "docs"],
+  "managedRootFiles": [
+    "package.json", "package-lock.json", "README.md", "rollback.bat", "update.bat",
+    "启动PRTS.bat", "PRTS-界面预览.html", "VERSION", "prts.ico", ".gitignore", ".gitattributes",
+    "update-manifest.json", "上传到GitHub.bat"
+  ],
+  "sourceExt": [
+    ".js", ".cjs", ".mjs", ".css", ".html", ".ps1", ".psm1", ".psd1", ".py", ".json", ".md",
+    ".txt", ".bat", ".cmd", ".ico", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp"
+  ],
+  "requiredLocal": ["package.json", "src/main.js", "renderer/app.js", "renderer/index.html", "VERSION"],
+  "remoteAnchors": ["package.json", "src/main.js", "renderer/app.js"]
+}

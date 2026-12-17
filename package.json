@@ -1,7 +1,7 @@
 {
   "name": "prts-terminal",
   "productName": "PRTS Terminal",
-  "version": "4.2.26",
+  "version": "4.2.27",
   "description": "PRTS 风格的 Claude Agent 桌面客户端（基于 Claude Agent SDK）",
   "main": "src/main.js",
   "private": true,
@@ -11,7 +11,7 @@
     "test": "node --test"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "latest"
+    "@anthropic-ai/claude-agent-sdk": "0.3.310"
   },
   "devDependencies": {
     "electron": "^38.0.0",

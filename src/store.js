@@ -47,7 +47,9 @@ const DEFAULTS = {
   effort: 'auto',            // 推理强度：auto | off | low | medium | high | xhigh | max
   closeAction: 'ask',        // 点 × 时：ask 每次询问 | tray 收进托盘后台运行 | quit 直接退出
   backgroundRun: true,       // 收进托盘时作战继续跑，结束时用系统通知提醒
-  autoUpdate: true           // 每次打开时静默检查 GitHub 上的新版本
+  autoUpdate: true,          // 每次打开时静默检查 GitHub 上的新版本
+  memoryScope: 'all',        // 长期记忆注入范围：all 全部 | preferences 仅偏好/项目约定 | off 关闭
+  gpuCompat: false           // 经实测启用的显卡兼容选项（忽略 GPU 黑名单 / 强制独显）
 };
 
 const dir = () => app.getPath('userData');
@@ -58,37 +60,87 @@ const sessDir = () => {
   return d;
 };
 
-// 读坏了不能装作「没有文件」：以前 prts-config.json 半截损坏 → 所有链路静默消失 →
-// 用户随便改个设置就以默认值整份写回，原来的 Key 和历史配置永久没了。
-// 现在只要文件存在却解析不了，先另存一份 .corrupt-时间戳 再返回空配置，至少还能捞回来。
-// 读配置失败（不只是「没有文件」）时置位：此时拿到的是默认配置，
-// 这时候任何一次保存都会用默认值把真实文件整份覆盖掉（链路和 Key 一起没）。
-// 所以这条置位期间只读不写，下次能正常读到就自动解除。
-let cfgReadFailed = false;
+// 配置读取状态：
+//   ok / missing      正常（missing = 从未保存过，可以写默认配置）
+//   read-error        文件存在但读不了（EBUSY/EPERM/EACCES…），禁止覆盖原文件
+//   parse-error       存在但不是合法 JSON；已备份 .corrupt-*，禁止覆盖原文件
+//   structure-error   是 JSON 但结构不对（null / 数组 / providers 非法），禁止覆盖
+// 防止任何一次保存拿默认值把真实配置和 Key 整份盖掉；恢复只能由用户显式触发。
+let cfgState = { state: 'ok', error: '', backup: '', backupError: '' };
 const corruptBacked = new Set();
-function readJson(file, fallback) {
+const sessionKeys = new Map();   // providerId -> 仅本次运行使用的明文 Key（不落盘）
+
+function configProtected() {
+  return cfgState.state === 'read-error' || cfgState.state === 'parse-error' || cfgState.state === 'structure-error';
+}
+function protectMessage() {
+  const tail = cfgState.backup ? '（已备份：' + cfgState.backup + '）' : '';
+  return '配置文件' + (cfgState.state === 'read-error' ? '读取失败' : '损坏或结构异常') + '，已停止写入以保护原文件' + tail + '；请在设置中点击“恢复配置”';
+}
+function readConfigFile() {
+  const file = cfgFile();
   let text;
   try { text = fs.readFileSync(file, 'utf8'); }
   catch (e) {
-    if (e && e.code === 'ENOENT') { cfgReadFailed = false; return fallback; }
-    // EBUSY / EPERM / EACCES / EMFILE：杀软、索引器、句柄耗尽都会命中
-    cfgReadFailed = true;
+    if (e && e.code === 'ENOENT') {
+      cfgState = { state: 'missing', error: '', backup: '', backupError: '' };
+      return { raw: {} };
+    }
+    cfgState = { state: 'read-error', error: '读取失败（' + ((e && e.code) || 'unknown') + '）', backup: '', backupError: '' };
     console.warn('[prts] 配置文件读取失败，本次不写入', e && e.code);
-    return fallback;
+    return { raw: {} };
   }
-  cfgReadFailed = false;
-  try { return JSON.parse(text); } catch {
-    // 同一份坏文件可能在一次启动里被读好几次，别每次读都复制一份备份
+  let parsed;
+  try { parsed = JSON.parse(text); }
+  catch (e) {
+    let backup = cfgState.state === 'parse-error' ? cfgState.backup : '';
+    let backupError = cfgState.state === 'parse-error' ? cfgState.backupError : '';
     if (!corruptBacked.has(file)) {
       try {
         const bak = file + '.corrupt-' + new Date().toISOString().replace(/[:.]/g, '-');
         fs.writeFileSync(bak, text, 'utf8');
         corruptBacked.add(file);
+        backup = bak;
         console.warn('[prts] 配置文件损坏，已另存为', bak);
-      } catch { /* 备份失败也不能挡启动 */ }
+      } catch (be) {
+        backupError = (be && be.message) || '备份失败';
+      }
     }
+    cfgState = { state: 'parse-error', error: 'JSON 解析失败：' + ((e && e.message) || '格式错误'), backup, backupError };
+    return { raw: {} };
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    cfgState = { state: 'structure-error', error: '配置根节点必须是对象', backup: '', backupError: '' };
+    return { raw: {} };
+  }
+  if (parsed.providers !== undefined) {
+    if (!Array.isArray(parsed.providers)) {
+      cfgState = { state: 'structure-error', error: 'providers 必须是数组', backup: '', backupError: '' };
+      return { raw: {} };
+    }
+    const ids = new Set();
+    for (const p of parsed.providers) {
+      if (!p || typeof p !== 'object' || Array.isArray(p) || typeof p.id !== 'string' || !p.id) {
+        cfgState = { state: 'structure-error', error: 'providers 中存在无效条目', backup: '', backupError: '' };
+        return { raw: {} };
+      }
+      if (ids.has(p.id)) {
+        cfgState = { state: 'structure-error', error: 'providers 中存在重复 id', backup: '', backupError: '' };
+        return { raw: {} };
+      }
+      ids.add(p.id);
+    }
+  }
+  cfgState = { state: 'ok', error: '', backup: '', backupError: '' };
+  return { raw: parsed };
+}
+function readJson(file, fallback) {
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch (e) {
+    if (e && e.code === 'ENOENT') return fallback;
     return fallback;
   }
+  try { return JSON.parse(text); } catch { return fallback; }
 }
 // 临时文件名带上 pid：同时开两个实例时不会互相踩掉对方的写入
 function writeJson(file, data) {
@@ -98,16 +150,21 @@ function writeJson(file, data) {
 }
 
 let warnedPlainKey = false;
-function encrypt(plain) {
-  if (!plain) return '';
-  try {
-    if (safeStorage.isEncryptionAvailable()) return 'enc:' + safeStorage.encryptString(plain).toString('base64');
-  } catch { /* 走下面的降级 */ }
-  // 系统钥匙串不可用（少数精简版 Windows / 损坏的 DPAPI）时只能存 base64。
-  // 至少不要静默：日志里说清楚，界面上也能显示「Key 未加密」。
-  if (!warnedPlainKey) { warnedPlainKey = true; console.warn('[prts] 系统加密不可用，API Key 将以未加密形式保存'); }
-  return 'raw:' + Buffer.from(plain, 'utf8').toString('base64');
+function encryptionAvailable() {
+  try { return !!(safeStorage && typeof safeStorage.isEncryptionAvailable === 'function' && safeStorage.isEncryptionAvailable()); }
+  catch { return false; }
 }
+// 返回 { value, mode }；mode: 'enc' 成功加密 | 'raw' 只能 base64 降级
+function encryptInfo(plain) {
+  if (!plain) return { value: '', mode: 'none' };
+  if (encryptionAvailable()) {
+    try { return { value: 'enc:' + safeStorage.encryptString(plain).toString('base64'), mode: 'enc' }; }
+    catch { /* 走降级 */ }
+  }
+  if (!warnedPlainKey) { warnedPlainKey = true; console.warn('[prts] 系统加密不可用，API Key 将以未加密形式保存'); }
+  return { value: 'raw:' + Buffer.from(plain, 'utf8').toString('base64'), mode: 'raw' };
+}
+function encrypt(plain) { return encryptInfo(plain).value; }
 let warnedDecrypt = false;
 function decrypt(stored) {
   if (!stored) return '';
@@ -115,10 +172,27 @@ function decrypt(stored) {
     if (stored.startsWith('enc:')) return safeStorage.decryptString(Buffer.from(stored.slice(4), 'base64'));
     if (stored.startsWith('raw:')) return Buffer.from(stored.slice(4), 'base64').toString('utf8');
   } catch (e) {
-    // 换了机器 / 系统账户后 DPAPI 解不开：以前只返回空串，看起来就像 Key 自己消失了
     if (!warnedDecrypt) { warnedDecrypt = true; console.warn('[prts] API Key 解密失败，请重新填写：', e && e.message); }
   }
   return '';
+}
+function providerKey(c, p) {
+  if (!p) return '';
+  if (sessionKeys.has(p.id)) return sessionKeys.get(p.id);
+  return decrypt(p.apiKeyEnc);
+}
+function keyStorageOf(p) {
+  if (sessionKeys.has(p.id)) return 'session';
+  if (!p || !p.apiKeyEnc) return 'missing';
+  if (p.apiKeyEnc.startsWith('raw:')) return 'plain';
+  if (p.apiKeyEnc.startsWith('enc:')) return decrypt(p.apiKeyEnc) ? 'encrypted' : 'unreadable';
+  return 'unreadable';
+}
+function maskKey(key) {
+  if (!key) return '';
+  if (key.length >= 16) return key.slice(0, 4) + '…' + key.slice(-4);
+  if (key.length >= 8) return key.slice(0, 2) + '…' + key.slice(-2);
+  return '••••';
 }
 const newId = () => 'p' + crypto.randomBytes(4).toString('hex');
 
@@ -132,26 +206,40 @@ function baseUrlChanged(a, b) {
 
 /** 读取配置；把旧版单链路配置迁移为 providers[0] */
 function loadConfigRaw() {
-  const raw = readJson(cfgFile(), {});
+  const { raw } = readConfigFile();
   const c = { ...DEFAULTS, ...raw };
   let migrated = false;
   // 不能直接沿用 DEFAULTS.providers 那个数组：upsertProvider 往里 push 会永久改掉
   // 模块级默认值，之后配置一旦读不到，删掉的链路和 Key 会以「默认值」的身份回来
-  c.providers = Array.isArray(c.providers) ? c.providers.slice() : [];
-  for (const p of c.providers) { if (p && !Number.isFinite(p.rev)) p.rev = 0; }
-  if (!c.providers.length && (raw.apiKeyEnc || raw.baseUrl)) {
-    const p = {
-      id: newId(),
-      name: hostName(raw.baseUrl) || 'Anthropic 官方',
-      baseUrl: raw.baseUrl || '',
-      authMode: raw.authMode || 'x-api-key',
-      apiKeyEnc: raw.apiKeyEnc || '',
-      vendor: '', models: [], fetchedAt: 0, error: '', rev: 1
-    };
-    c.providers.push(p);
-    c.active = { providerId: p.id, model: raw.model || '' };
-    migrated = true;                 // 与下面的 schema / fx 迁移一起落盘，保证迁移出的链路 id 稳定
+  c.providers = Array.isArray(raw.providers) ? raw.providers.map((p) => ({ ...p })) : [];
+  if (raw.providers === undefined && !configProtected()) {
+    // 旧版单链路配置（根上有 apiKeyEnc/baseUrl）
+    if (raw.apiKeyEnc || raw.baseUrl) {
+      const p = {
+        id: newId(),
+        name: hostName(raw.baseUrl) || 'Anthropic 官方',
+        baseUrl: raw.baseUrl || '',
+        authMode: raw.authMode || 'x-api-key',
+        apiKeyEnc: raw.apiKeyEnc || '',
+        vendor: '', models: [], fetchedAt: 0, error: '', rev: 1
+      };
+      c.providers.push(p);
+      c.active = { providerId: p.id, model: raw.model || '' };
+      migrated = true;
+    }
   }
+  for (const p of c.providers) {
+    if (p && !Number.isFinite(p.rev)) p.rev = 0;
+    // 旧版未加密（raw:）值：系统加密可用时迁移为 enc:；失败则原样保留
+    if (p && typeof p.apiKeyEnc === 'string' && p.apiKeyEnc.startsWith('raw:') && !configProtected() && encryptionAvailable()) {
+      const plain = decrypt(p.apiKeyEnc);
+      if (plain) {
+        const enc = encryptInfo(plain);
+        if (enc.mode === 'enc') { p.apiKeyEnc = enc.value; migrated = true; }
+      }
+    }
+  }
+  if (configProtected()) return c;
   for (const k of ['baseUrl', 'authMode', 'apiKeyEnc', 'model']) delete c[k];
   // 2.4.0 只该做一次升级：把旧版的 'max' / 缺省值升成 'full'。
   // 以前写成「只要不是 off 就设成 full」，导致设置里的「标准」永远存不住 —— 现在只动 max 和空值。
@@ -175,6 +263,8 @@ function loadConfigRaw() {
   // 4.2.14：内置系统提示词换成了更强调「先核实、直接做完、如实报告」的版本。
   // 只有仍然停在旧默认值上的配置才迁移；博士自己改过的保持原样。
   if (c.systemAppend === LEGACY_APPEND) { c.systemAppend = DEFAULT_APPEND; migrated = true; }
+  if (!['all', 'preferences', 'off'].includes(c.memoryScope)) c.memoryScope = 'all';
+  c.gpuCompat = c.gpuCompat === true;
   // 当前选中的模型可能已经被删掉、或者换了 Base URL 之后失效了。
   // 以前照旧拿它去开战，每次都是 model not found；这里自愈：列表里没有就落回默认。
   const ap = c.active && c.providers.find((p) => p.id === c.active.providerId);
@@ -182,14 +272,43 @@ function loadConfigRaw() {
     const pick = ap.models.find((m) => /claude.*(sonnet|opus)/i.test(m.id)) || ap.models[0];
     c.active.model = pick.id;
   }
-  if (migrated) saveRaw(c);
+  if (migrated) { try { saveRaw(c); } catch (e) { cfgState.lastSaveError = String((e && e.message) || e); } }
   return c;
 }
 function saveRaw(c) {
-  // 上一次读失败过：手上这份是默认值，写下去等于把真实配置覆盖成空配置
-  if (cfgReadFailed) { console.warn('[prts] 配置读取失败过，跳过本次保存'); return; }
+  // 读取失败 / 损坏 / 结构错误：手上这份是默认值，写下去等于把真实配置覆盖掉
+  if (configProtected()) throw new Error(protectMessage());
   c.schema = CFG_SCHEMA;
   writeJson(cfgFile(), c);
+  if (cfgState.state === 'missing') cfgState.state = 'ok';
+}
+/** 显式恢复配置：只有用户点击恢复入口才调用。先确保原文件已备份，再重置为默认值。 */
+function recoverConfig() {
+  if (!configProtected()) return getPublicConfig();
+  const file = cfgFile();
+  let buf = null;
+  try { buf = fs.readFileSync(file); }
+  catch (e) {
+    // 读不了（EBUSY/EPERM）：无法保证已备份，拒绝覆盖
+    throw new Error('原配置读取失败，未执行恢复：' + ((e && e.code) || (e && e.message) || e));
+  }
+  let backup = cfgState.backup;
+  if (!backup) {
+    try {
+      backup = file + '.corrupt-' + new Date().toISOString().replace(/[:.]/g, '-');
+      fs.writeFileSync(backup, buf);
+    } catch (e) {
+      throw new Error('原配置备份失败，已取消恢复：' + ((e && e.message) || e));
+    }
+  } else {
+    try { if (!fs.existsSync(backup)) fs.writeFileSync(backup, buf); }
+    catch (e) { throw new Error('原配置备份失败，已取消恢复：' + ((e && e.message) || e)); }
+  }
+  const next = { ...DEFAULTS, providers: [], schema: CFG_SCHEMA };
+  cfgState = { state: 'ok', error: '', backup, backupError: '' };
+  try { writeJson(file, next); }
+  catch (e) { cfgState = { state: 'read-error', error: '恢复写入失败：' + ((e && e.message) || e), backup, backupError: '' }; throw e; }
+  return getPublicConfig();
 }
 
 function findProvider(c, id) { return c.providers.find((p) => p.id === id); }
@@ -218,7 +337,7 @@ function resolveRun(sel) {
     if (want.endpoint !== undefined && want.endpoint !== null && wantEndpoint !== endpoint) {
       return routeError(c, 'ENDPOINT_CHANGED', '该作战绑定的服务地址已变更，请重新选择模型后再发送', { providerId: p.id, model, endpoint });
     }
-    const secret = decrypt(p.apiKeyEnc);
+    const secret = providerKey(c, p);
     if (!secret) {
       return routeError(c, 'NO_KEY', '该链路未配置可用的 API Key，请在终端设置中重新填写', { providerId: p.id, model, endpoint });
     }
@@ -228,9 +347,9 @@ function resolveRun(sel) {
   if (!c.providers.length) {
     return routeError(c, 'NO_PROVIDER', '尚未配置 API 链路。请在「终端设置 / CONFIG」中添加。');
   }
-  const p = c.providers.find((x) => !!decrypt(x.apiKeyEnc)) || c.providers[0];
+  const p = c.providers.find((x) => !!providerKey(c, x)) || c.providers[0];
   const endpoint = normalizeBaseUrl(p.baseUrl) || 'https://api.anthropic.com';
-  const secret = decrypt(p.apiKeyEnc);
+  const secret = providerKey(c, p);
   if (!secret) {
     return routeError(c, 'NO_KEY', '该链路未配置可用的 API Key，请在终端设置中重新填写', { providerId: p.id, endpoint });
   }
@@ -239,30 +358,44 @@ function resolveRun(sel) {
 function providerWithSecret(id) {
   const c = loadConfigRaw();
   const p = findProvider(c, id);
-  return p ? { ...p, apiKey: decrypt(p.apiKeyEnc), rev: Number(p.rev) || 0 } : null;
+  return p ? { ...p, apiKey: providerKey(c, p), rev: Number(p.rev) || 0 } : null;
 }
 
-/** 发给渲染进程：不含 Key 明文 */
+/** 发给渲染进程：不含 Key 明文、不含密文；只给掩码与加密状态 */
 function getPublicConfig() {
   const c = loadConfigRaw();
+  const { apiKeyEnc, baseUrl, authMode, model, ...rest } = c;
+  const providers = c.providers.map((p) => {
+    const { apiKeyEnc: enc, ...pub } = p || {};
+    const key = providerKey(c, p);
+    const storage = keyStorageOf(p);
+    return {
+      ...pub,
+      rev: Number(p.rev) || 0,
+      endpoint: normalizeBaseUrl(p.baseUrl) || 'https://api.anthropic.com',
+      hasKey: !!key,
+      keyStorage: storage,                    // encrypted | plain | session | missing | unreadable
+      keyHint: storage === 'unreadable' ? '' : maskKey(key)
+    };
+  });
   return {
-    ...c,
-    providers: c.providers.map(({ apiKeyEnc, ...p }) => {
-      const key = decrypt(apiKeyEnc);
-      return {
-        ...p,
-        rev: Number(p.rev) || 0,
-        endpoint: normalizeBaseUrl(p.baseUrl) || 'https://api.anthropic.com',
-        hasKey: !!key,
-        keyHint: key ? key.slice(0, 6) + '…' + key.slice(-4) : ''
-      };
-    }),
-    hasKey: c.providers.some((p) => !!decrypt(p.apiKeyEnc)),
+    ...rest,
+    providers,
+    hasKey: c.providers.some((p) => !!providerKey(c, p)),
+    encryptionAvailable: encryptionAvailable(),
+    configStatus: {
+      state: cfgState.state,
+      error: cfgState.error,
+      backup: cfgState.backup,
+      backupError: cfgState.backupError,
+      lastSaveError: cfgState.lastSaveError || '',
+      protected: configProtected()
+    },
     defaultSystemAppend: DEFAULT_APPEND
   };
 }
 
-const SIMPLE_KEYS = ['fastModel', 'maxThinkingTokens', 'contextWindow', 'permissionMode', 'defaultCwd', 'gitBashPath', 'systemAppend', 'bootAnimation', 'bootSound', 'soundVolume', 'score', 'fx', 'theme', 'scheme', 'glass', 'active', 'effort', 'closeAction', 'backgroundRun', 'autoUpdate'];
+const SIMPLE_KEYS = ['fastModel', 'maxThinkingTokens', 'contextWindow', 'permissionMode', 'defaultCwd', 'gitBashPath', 'systemAppend', 'bootAnimation', 'bootSound', 'soundVolume', 'score', 'fx', 'theme', 'scheme', 'glass', 'active', 'effort', 'closeAction', 'backgroundRun', 'autoUpdate', 'memoryScope', 'gpuCompat'];
 function setConfig(patch) {
   const c = loadConfigRaw();
   for (const k of SIMPLE_KEYS) if (patch[k] !== undefined) c[k] = patch[k];
@@ -273,10 +406,13 @@ function setConfig(patch) {
   if (Number.isNaN(c.soundVolume)) c.soundVolume = 70;
   if (!['amber', 'crimson', 'abyss', 'mono'].includes(c.scheme)) c.scheme = 'amber';
   if (!['ask', 'tray', 'quit'].includes(c.closeAction)) c.closeAction = 'ask';
+  if (!['all', 'preferences', 'off'].includes(c.memoryScope)) c.memoryScope = 'all';
+  c.gpuCompat = c.gpuCompat === true;
   c.backgroundRun = c.backgroundRun !== false;
   c.autoUpdate = c.autoUpdate !== false;
   c.schema = CFG_SCHEMA;
-  saveRaw(c);
+  try { saveRaw(c); } catch (e) { cfgState.lastSaveError = String((e && e.message) || e); throw e; }
+  cfgState.lastSaveError = '';
   return getPublicConfig();
 }
 
@@ -302,21 +438,32 @@ function upsertProvider(d) {
   }
   if (d.authMode !== undefined) p.authMode = d.authMode === 'bearer' ? 'bearer' : 'x-api-key';
   const newKey = typeof d.apiKey === 'string' && d.apiKey.trim();
-  if (newKey) p.apiKeyEnc = encrypt(d.apiKey.trim());
-  else if (baseChanged && d.confirmRebind !== true) {
+  if (newKey) {
+    if (d.sessionOnly === true) {
+      // 仅本次运行使用：明文只留在内存，不写入磁盘
+      sessionKeys.set(p.id, d.apiKey.trim());
+      p.apiKeyEnc = '';
+    } else {
+      sessionKeys.delete(p.id);
+      p.apiKeyEnc = encryptInfo(d.apiKey.trim()).value;
+    }
+  } else if (baseChanged && d.confirmRebind !== true) {
     // 地址变了、没有填新 Key、也没有明确确认重新授权：绝不能把旧密钥带到新地址
     p.apiKeyEnc = '';
+    sessionKeys.delete(p.id);
     p.vendor = '';
   }
   if (!p.name) p.name = hostName(p.baseUrl) || 'Anthropic 官方';
   if (!c.active) c.active = { providerId: p.id, model: '' };
   p.rev = (Number(p.rev) || 0) + 1;
-  saveRaw(c);
+  try { saveRaw(c); } catch (e) { cfgState.lastSaveError = String((e && e.message) || e); throw e; }
+  cfgState.lastSaveError = '';
   return p.id;
 }
 function removeProvider(id) {
   const c = loadConfigRaw();
   c.providers = c.providers.filter((p) => p.id !== id);
+  sessionKeys.delete(id);
   // 选中的链路已失效：置空，绝不悄悄切到另一条链路
   if (c.active && c.active.providerId === id) c.active = null;
   saveRaw(c);
@@ -352,47 +499,124 @@ function setProviderDetect(id, info, expect) {
 }
 
 // ---------- 长期记忆 ----------
+const MEM_BYTE_LIMIT = 65536;
+const MEM_CHAR_LIMIT = 24000;
+const PREF_TYPES = new Set(['feedback', 'project', 'user']);
 const memDir = () => {
   const d = path.join(dir(), 'memory');
   fs.mkdirSync(d, { recursive: true });
   return d;
 };
+function memDirPath() { return path.join(dir(), 'memory'); }
 function stripFront(md) {
-  const m = md.match(/^---\n([\s\S]*?)\n---\n?/);
+  const m = md.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
   if (!m) return { meta: {}, body: md };
   const meta = {};
-  for (const line of m[1].split('\n')) { const kv = line.match(/^(\w+):\s*(.*)$/); if (kv) meta[kv[1]] = kv[2].replace(/^["']|["']$/g, ''); }
+  for (const line of m[1].split(/\r?\n/)) { const kv = line.match(/^(\w+):\s*(.*)$/); if (kv) meta[kv[1]] = kv[2].replace(/^["']|["']$/g, ''); }
   return { meta, body: md.slice(m[0].length) };
 }
-/** 读取全部记忆文件，拼成注入系统提示词的文本 */
-function memoryPrompt(maxChars = 24000) {
-  const d = memDir();
-  const files = fs.readdirSync(d).filter((f) => f.endsWith('.md') && f !== 'MEMORY.md').sort();
-  if (!files.length) return '';
-  const parts = [];
+function memoryScope() {
+  try {
+    const c = loadConfigRaw();
+    return ['all', 'preferences', 'off'].includes(c.memoryScope) ? c.memoryScope : 'all';
+  } catch { return 'all'; }
+}
+let memCache = null;   // { sig, key, payload }
+function readCapped(file, maxBytes) {
+  // 按字节上限读取：只读到上限 + 1 字节来检测截断，不会把超大文件整个读进内存
+  const limit = Math.max(0, maxBytes);
+  const fd = fs.openSync(file, 'r');
+  try {
+    const size = fs.fstatSync(fd).size;
+    const want = Math.min(size, limit + 1);
+    const buf = Buffer.allocUnsafe(want);
+    let off = 0;
+    while (off < want) {
+      const n = fs.readSync(fd, buf, off, want - off, off);
+      if (!n) break;
+      off += n;
+    }
+    const truncated = size > limit || off > limit;
+    const slice = buf.subarray(0, Math.min(off, limit));
+    return { text: slice.toString('utf8').replace(/\r\n/g, '\n'), bytes: Math.min(off, limit), truncated };
+  } finally { try { fs.closeSync(fd); } catch { /* ignore */ } }
+}
+function memoryPayload(opts = {}) {
+  const scope = opts.scope || memoryScope();
+  const maxBytes = Number.isFinite(opts.maxBytes) && opts.maxBytes >= 0 ? opts.maxBytes : MEM_BYTE_LIMIT;
+  const maxChars = Number.isFinite(opts.maxChars) && opts.maxChars >= 0 ? opts.maxChars : MEM_CHAR_LIMIT;
+  const d = memDirPath();
+  if (scope === 'off') {
+    return { text: '', meta: { scope: 'off', enabled: false, dir: d, total: 0, included: 0, skipped: 0, truncated: false, failed: [], bytes: 0, limitBytes: maxBytes, limitChars: maxChars } };
+  }
+  let files;
+  try { files = fs.readdirSync(d).filter((f) => f.endsWith('.md') && f !== 'MEMORY.md').sort(); }
+  catch (e) {
+    if (e && e.code === 'ENOENT') files = [];
+    else return { text: '', meta: { scope, enabled: true, dir: d, total: 0, included: 0, skipped: 0, truncated: false, failed: [String((e && e.code) || (e && e.message) || e)], bytes: 0, limitBytes: maxBytes, limitChars: maxChars } };
+  }
+  // 索引缓存：文件名 + 大小 + 修改时间不变且 scope/上限相同时直接复用解析结果
+  const pieces = [];
+  const failed = [];
   for (const f of files) {
-    let raw = '';
-    try { raw = fs.readFileSync(path.join(d, f), 'utf8').replace(/\r\n/g, '\n'); } catch { continue; }
-    const { meta, body } = stripFront(raw);
-    parts.push('### ' + (meta.name || f.replace(/\.md$/, '')) + (meta.description ? '（' + meta.description + '）' : '') + '\n' + body.trim());
+    try { const st = fs.statSync(path.join(d, f)); pieces.push(f + '|' + st.size + '|' + st.mtimeMs); }
+    catch { pieces.push(f + '|?'); }
+  }
+  const sig = pieces.join(';');
+  const key = scope + '\u0001' + maxBytes + '\u0001' + maxChars;
+  if (memCache && memCache.sig === sig && memCache.key === key) return memCache.payload;
+  const parts = [];
+  let bytesUsed = 0;
+  let truncated = false;
+  let included = 0, skipped = 0, total = 0;
+  for (const f of files) {
+    total++;
+    try {
+      const remaining = maxBytes - bytesUsed;
+      const cap = remaining <= 0 ? 0 : remaining;
+      const rd = readCapped(path.join(d, f), cap);
+      const { meta, body } = stripFront(rd.text);
+      if (scope === 'preferences') {
+        const t = String(meta.type || '').toLowerCase();
+        if (t && !PREF_TYPES.has(t)) { skipped++; continue; }
+      }
+      if (remaining <= 0 || (rd.truncated && !rd.text)) { truncated = true; }
+      if (rd.truncated) truncated = true;
+      const part = '### ' + (meta.name || f.replace(/\.md$/, '')) + (meta.description ? '（' + meta.description + '）' : '') + '\n' + body.trim();
+      bytesUsed += rd.bytes;
+      if (part) { parts.push(part); included++; }
+    } catch (e) { failed.push(f + '：' + ((e && e.code) || '读取失败')); }
   }
   let text = parts.join('\n\n');
-  if (text.length > maxChars) text = text.slice(0, maxChars) + '\n……（其余记忆已截断，可直接读取记忆文件夹）';
-  return text;
+  if (text.length > maxChars) { text = text.slice(0, maxChars) + '\n……（其余记忆已截断，可直接读取记忆文件夹）'; truncated = true; }
+  else if (truncated) text += '\n……（其余记忆在字节上限处已截断，可直接读取记忆文件夹）';
+  const payload = { text, meta: { scope, enabled: true, dir: d, total, included, skipped, truncated, failed, bytes: bytesUsed, limitBytes: maxBytes, limitChars: maxChars } };
+  memCache = { sig, key, payload };
+  return payload;
+}
+/** 读取记忆文件拼成注入文本（默认遵循配置里的 memoryScope） */
+function memoryPrompt(maxChars = MEM_CHAR_LIMIT, opts = {}) {
+  return memoryPayload({ maxChars, ...opts }).text;
 }
 function memoryInfo() {
-  const d = memDir();
+  const d = memDirPath();
+  const scope = memoryScope();
   let files = [];
   // 模型正在写记忆文件、杀软正在扫、权限不对，都不该让整个记忆面板报错打不开
   try { files = fs.readdirSync(d).filter((f) => f.endsWith('.md') && f !== 'MEMORY.md').sort(); }
-  catch (e) { return { dir: d, files: [], error: (e && e.message) || '读取失败' }; }
+  catch (e) {
+    if (!(e && e.code === 'ENOENT')) return { dir: d, files: [], error: (e && e.message) || '读取失败', scope, injected: memoryPayload({ scope }).meta };
+  }
+  const payload = memoryPayload({ scope });
   return {
     dir: d,
+    scope,
+    injected: payload.meta,
     files: files.map((f) => {
       try {
         const { meta } = stripFront(fs.readFileSync(path.join(d, f), 'utf8').replace(/\r\n/g, '\n'));
-        return { file: f, name: meta.name || f, description: meta.description || '' };
-      } catch { return { file: f, name: f, description: '' }; }
+        return { file: f, name: meta.name || f, description: meta.description || '', type: meta.type || '' };
+      } catch { return { file: f, name: f, description: '', type: '', error: true }; }
     })
   };
 }
@@ -437,30 +661,114 @@ async function readHeaderAsync(file) {
     return head && head.id ? head : readJsonAsync(file, null);
   } catch { return null; } finally { await fh.close(); }
 }
+// 限制同时打开的文件数：几百份记录时不会一次打开几百个句柄（EMFILE）
+async function mapLimit(items, limit, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  const n = Math.max(1, Math.min(limit, items.length));
+  const workers = new Array(n).fill(0).map(async () => {
+    while (true) {
+      const i = next++;
+      if (i >= items.length) return;
+      out[i] = await fn(items[i], i);
+    }
+  });
+  await Promise.all(workers);
+  return out;
+}
+function markInterruptedSession(s) {
+  let marked = 0;
+  const walk = (b) => {
+    if (!b || typeof b !== 'object') return;
+    if (b.type === 'tool' && (b.status === 'run' || b.status === 'wait' || b.status === 'pending')) {
+      b.status = 'err';
+      b.interrupted = true;
+      if (!b.result) b.result = '（进程中断：工具未完成，不会自动重试）';
+      marked++;
+    }
+    if (Array.isArray(b.children)) for (const c of b.children) walk(c);
+  };
+  for (const it of Array.isArray(s.items) ? s.items : []) {
+    if (!it || !Array.isArray(it.blocks)) continue;
+    for (const b of it.blocks) walk(b);
+    if (marked) { it.live = false; }
+  }
+  if (marked) { s.recoveredAt = Date.now(); s.interruptedTools = marked; }
+  return marked;
+}
 // 保存是「写临时文件再改名」。进程被强杀（更新 / 关机 / 任务管理器）时会留下
-// .tmp 残骸，以前没人清理 —— 这台机器上已经积了 13 MB。启动时删掉 1 分钟前的。
+// .tmp 或 .failed-* 残骸：先校验内容合法与会话 id，再按修改时间（修订）决定恢复
+// 到主文件还是清理；恢复后把中断的工具标记为错误，绝不自动重试。
 function cleanupTmp() {
   const d = sessDir();
   let names = [];
-  try { names = fs.readdirSync(d); } catch { return; }
+  try { names = fs.readdirSync(d); } catch { return { recovered: [], removed: 0, skipped: 0 }; }
   const cutoff = Date.now() - 60000;
+  const recovered = [];
+  let removed = 0, skipped = 0;
+  const re = /^([a-zA-Z0-9_-]{1,128})\.json\..+\.(tmp|failed-\d+)$/;
   for (const f of names) {
-    if (!f.endsWith('.tmp')) continue;
+    const m = re.exec(f);
+    if (!m) continue;
+    const id = m[1];
+    const p = path.join(d, f);
     try {
-      const p = path.join(d, f);
-      if (fs.statSync(p).mtimeMs < cutoff) fs.unlinkSync(p);
-    } catch { /* 正被别的实例写着就跳过 */ }
+      const st = fs.statSync(p);
+      let text = '';
+      try { text = fs.readFileSync(p, 'utf8'); } catch { text = ''; }
+      const candOk = validSessionText(id, text);
+      const mainFile = path.join(d, id + '.json');
+      let mainText = '', mainOk = false, mainMtime = 0;
+      try {
+        const ms = fs.statSync(mainFile);
+        mainMtime = ms.mtimeMs;
+        mainText = fs.readFileSync(mainFile, 'utf8');
+        mainOk = validSessionText(id, mainText);
+      } catch { /* 主文件不存在或读不了 */ }
+      // 候选有效且（主文件缺失 / 主文件损坏 / 候选更新）→ 恢复
+      if (candOk && (!mainOk || st.mtimeMs > mainMtime)) {
+        let outText = text;
+        try {
+          const obj = JSON.parse(text);
+          if (obj && obj.id === id && markInterruptedSession(obj) >= 0) {
+            const next = JSON.stringify(obj);
+            if (validSessionText(id, next)) outText = next;
+          }
+        } catch { /* 超大文件不改写，原样恢复 */ }
+        let done = false;
+        const tmp2 = mainFile + '.' + process.pid + '.recover.tmp';
+        try {
+          fs.writeFileSync(tmp2, outText, 'utf8');
+          fs.renameSync(tmp2, mainFile);
+          done = true;
+        } catch { try { fs.unlinkSync(tmp2); } catch { /* ignore */ } }
+        if (!done) {
+          try { fs.renameSync(p, mainFile); done = true; } catch { done = false; }
+        }
+        if (done) {
+          recovered.push({ id, from: f, tools: (() => { try { return JSON.parse(outText).interruptedTools || 0; } catch { return 0; } })() });
+          if (fs.existsSync(p)) { try { fs.unlinkSync(p); } catch { /* ignore */ } }
+          continue;
+        }
+      }
+      // 无效候选 / 已被更新的主文件覆盖：旧的清掉，新的留待下次写入方处理
+      if (!candOk || st.mtimeMs < cutoff) {
+        if (st.mtimeMs < cutoff) { fs.unlinkSync(p); removed++; } else skipped++;
+      } else skipped++;
+    } catch { skipped++; }
   }
+  return { recovered, removed, skipped };
 }
 async function rawListSessions() {
   const d = sessDir();
   let names = [];
   try { names = await fs.promises.readdir(d); } catch { return []; }
-  const rows = await Promise.all(names.filter((f) => f.endsWith('.json')).map(async (f) => {
+  const files = names.filter((f) => f.endsWith('.json'));
+  const rows = await mapLimit(files, 8, async (f) => {
     const s = await readHeaderAsync(path.join(d, f));
     if (!s || !s.id) return null;
     return { id: s.id, code: s.code, title: s.title, cwd: s.cwd, createdAt: s.createdAt, updatedAt: s.updatedAt, imported: !!s.imported };
-  }));
+  });
   const out = rows.filter(Boolean);
   out.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   return out;
@@ -498,10 +806,10 @@ async function scanZones() {
   try { names = await fs.promises.readdir(d); } catch { return []; }
   const files = names.filter((f) => f.endsWith('.json')).map((f) => path.join(d, f));
   if (!files.length) return [];
-  const heads = (await Promise.all(files.map(async (f) => {
+  const heads = (await mapLimit(files, 8, async (f) => {
     const h = await readHeaderAsync(f);
     return h && h.id && isValidId(h.id) ? Object.assign({}, h, { __file: f }) : null;
-  }))).filter(Boolean);
+  })).filter(Boolean);
   const groups = new Map();
   for (const h of heads) {
     if (!h.cwd || typeof h.cwd !== 'string') continue;
@@ -575,6 +883,8 @@ const EPOCH = crypto.randomBytes(4).toString('hex');
 let revSeq = 0;
 let writeSeq = 0;
 const MAX_COMMITTED = 6;
+const MAX_COMMITTED_BYTES = 24 * 1024 * 1024;
+let committedBytes = 0;
 
 function enqueue(id, fn) {
   const prev = saveChain.get(id) || Promise.resolve();
@@ -585,9 +895,22 @@ function enqueue(id, fn) {
   return job;
 }
 function rememberCommitted(id, text, rev) {
+  const old = committed.get(id);
+  if (old) committedBytes -= old.text.length * 2;
   committed.delete(id);
   committed.set(id, { text, rev });
-  while (committed.size > MAX_COMMITTED) committed.delete(committed.keys().next().value);
+  committedBytes += text.length * 2;
+  while (committed.size > 1 && (committed.size > MAX_COMMITTED || committedBytes > MAX_COMMITTED_BYTES)) {
+    const k = committed.keys().next().value;
+    const v = committed.get(k);
+    committedBytes -= v.text.length * 2;
+    committed.delete(k);
+  }
+  if (committedBytes < 0) committedBytes = 0;
+}
+function forgetCommitted(id) {
+  const old = committed.get(id);
+  if (old) { committedBytes -= old.text.length * 2; committed.delete(id); if (committedBytes < 0) committedBytes = 0; }
 }
 function extractSerializedId(text) {
   const m = /^\{\s*"id"\s*:\s*"([^"]*)"/.exec(text);
@@ -646,7 +969,7 @@ function saveSession(s, opts) {
     }
     if (cur && cur.text === text) return { ok: true, rev: cur.rev };
     const ok = await writeSessionText(id, text);
-    if (!ok) { committed.delete(id); return { ok: false, error: 'write' }; }
+    if (!ok) { forgetCommitted(id); return { ok: false, error: 'write' }; }
     const rev = EPOCH + '-' + (++revSeq);
     rememberCommitted(id, text, rev);
     return { ok: true, rev };
@@ -669,7 +992,7 @@ function savePatch(p) {
     if (typeof p.rev !== 'string' || !p.rev) return { ok: false, needFull: true };
     if (p.rev !== cur.rev) return { ok: false, needFull: true, conflict: true, rev: cur.rev };
     const base = Number(p.base), headLen = Number(p.headLen), from = Number(p.from);
-    if (!Number.isFinite(base) || !Number.isFinite(headLen) || !Number.isFinite(from)) return { ok: false, needFull: true };
+    if (!Number.isInteger(base) || !Number.isInteger(headLen) || !Number.isInteger(from)) return { ok: false, needFull: true };
     const prev = cur.text;
     if (base !== prev.length) return { ok: false, needFull: true, conflict: true, rev: cur.rev };
     const marker = '"items":[';
@@ -689,7 +1012,7 @@ function savePatch(p) {
     if (!validSessionText(id, text)) return { ok: false, needFull: true };
     if (text === prev) return { ok: true, rev: cur.rev };
     const ok = await writeSessionText(id, text);
-    if (!ok) { committed.delete(id); return { ok: false, error: 'write' }; }
+    if (!ok) { forgetCommitted(id); return { ok: false, error: 'write' }; }
     const rev = EPOCH + '-' + (++revSeq);
     rememberCommitted(id, text, rev);
     return { ok: true, rev };
@@ -702,7 +1025,7 @@ function deleteSession(id) {
   if (!isValidId(id)) return Promise.resolve(false);
   deleted.add(id);
   return enqueue(id, async () => {
-    committed.delete(id);
+    forgetCommitted(id);
     const file = path.join(sessDir(), id + '.json');
     try {
       await fs.promises.unlink(file);
@@ -770,7 +1093,7 @@ function migrateOneSession(exp, from, to) {
     if (!validSessionText(id, text)) return { id, ok: false, reason: 'corrupt' };
     const ok = await writeSessionText(id, text);
     if (!ok) return { id, ok: false, reason: 'write' };
-    committed.delete(id);          // 渲染层之后整份保存时以新内容为准（且不会复活删除）
+    forgetCommitted(id);           // 渲染层之后整份保存时以新内容为准（且不会复活删除）
     return { id, ok: true, from, to, title: s.title || '', changes, missing: missingAll };
   }).catch(() => ({ id, ok: false, reason: 'write' }));
 }
@@ -817,10 +1140,11 @@ async function confirmZone(opts) {
 
 module.exports = {
   DEFAULT_APPEND,
-  resolveRun, providerWithSecret, getPublicConfig, setConfig,
+  resolveRun, providerWithSecret, getPublicConfig, setConfig, recoverConfig,
   upsertProvider, removeProvider, setProviderDetect,
   normalizeBaseUrl, checkBaseUrl, baseUrlChanged,
-  memDir, memoryPrompt, memoryInfo,
+  memDir, memDirPath, memoryPrompt, memoryPayload, memoryInfo, memoryScope,
   listSessions, loadSession, saveSession, savePatch, deleteSession, cleanupTmp,
+  markInterruptedSession, mapLimit,
   healZones, scanZones, healInBackground, takeHealReport, confirmZone, isValidId
 };

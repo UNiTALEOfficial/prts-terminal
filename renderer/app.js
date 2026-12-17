@@ -19,7 +19,8 @@
     pendingFiles: [],
     model: '',
     logLines: 0,
-    sending: new Set()       // 已锁定、正在等待选目录 / 发送前核验的会话
+    sending: new Set(),      // 已锁定、正在等待选目录 / 发送前核验的会话
+    stopping: false          // 退出握手中：停止接收新任务
   };
   const elOf = new Map();  // item -> element
   const dirty = new Set();
@@ -89,7 +90,9 @@
     // 没有或动效关掉时退回 liquid.css 的 CSS 玻璃，界面不会坏。
     if (window.PRTSGlass) {
       try {
-        window.PRTSGlass.sync(b.dataset.glass === 'liquid' && b.dataset.fx !== 'off' && !b.classList.contains('fx-lite'));
+        let reduce = false;
+        try { reduce = matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { /* ignore */ }
+        window.PRTSGlass.sync(b.dataset.glass === 'liquid' && b.dataset.fx !== 'off' && !b.classList.contains('fx-lite') && !reduce);
       } catch (e) {}
     }
   }
@@ -402,12 +405,18 @@
     if (b.type === 'sys') return renderSysLine(b);
     return null;
   }
-  // 块内容的「指纹」：变了才重画。流式文本长度一直在涨，末尾再取几个字符防同长替换。
+  // 块内容的「指纹」：变了才重画。内容修订号 _rev 是显式的（不可枚举，不写入存档），
+  // 同样长度的替换、流式覆盖最终消息都会递增，不再只靠长度和尾巴几个字符猜。
+  function touchBlock(b) {
+    if (!b || typeof b !== 'object') return;
+    const r = (b._rev || 0) + 1;
+    Object.defineProperty(b, '_rev', { value: r, writable: true, enumerable: false, configurable: true });
+  }
   function blockSig(b) {
-    return [b.type, b.status || '', b.open ? 1 : 0, b.err ? 1 : 0,
+    return [b.type, b.status || '', b.open ? 1 : 0, b.err ? 1 : 0, b._rev || 0,
       b.text ? b.text.length : 0, b.text ? b.text.slice(-24) : '',
       b.result != null ? b.result.length : -1, b.partial ? b.partial.length : -1,
-      b.children ? b.children.map((c) => (c.status || '') + (c.result ? c.result.length : 0)).join('') : 0].join('\u0001');
+      b.children ? b.children.map((c) => (c.status || '') + (c._rev || 0) + (c.result ? c.result.length : 0)).join('') : 0].join('\u0001');
   }
   // 流式增量更新：只重画从第一个变化处往后的块，前面已经画好的文本和工具卡原样保留。
   // 以前每 66ms 整条消息重建一次：长回答时 CPU 满载、滚动位置乱跳、正在选的文字会消失。
@@ -1395,6 +1404,7 @@
   }
 
   const saveTimers = new Map();
+  const saveDeadlines = new Map(); // sid -> 最长等待计时器：持续流式输出也不能无限推迟保存
   const idleSaves = new Map();     // sid -> 已排进空闲队列的保存句柄（删除作战时要能撤掉）
   // 每条会话的写入状态：rev 只在主进程确认落盘后才推进；同一时刻只允许一个在途写入，
   // 期间的新改动合并到最新脏快照里，等这次回包后再写。
@@ -1427,7 +1437,12 @@
     w.dirty = true;
     clearTimeout(saveTimers.get(s.id));
     saveTimers.delete(s.id);
+    const clearDeadline = () => {
+      clearTimeout(saveDeadlines.get(s.id));
+      saveDeadlines.delete(s.id);
+    };
     if (immediate) {
+      clearDeadline();
       const idle = idleSaves.get(s.id);
       if (idle !== undefined) {
         if (window.cancelIdleCallback) cancelIdleCallback(idle);
@@ -1438,15 +1453,32 @@
       return;
     }
     updateSaveState();
+    const longRun = s.items.length > 120;
+    // 最长等待：普通会话 5 秒、长会话 10 秒。debounce 每次被新输出重置，
+    // 但到了最长等待就强制落盘一次，避免连续输出把保存无限往后推。
+    if (!saveDeadlines.has(s.id)) {
+      const maxWait = longRun ? 10000 : 5000;
+      saveDeadlines.set(s.id, setTimeout(() => {
+        saveDeadlines.delete(s.id);
+        clearTimeout(saveTimers.get(s.id));
+        saveTimers.delete(s.id);
+        const idle = idleSaves.get(s.id);
+        if (idle !== undefined) { if (window.cancelIdleCallback) cancelIdleCallback(idle); idleSaves.delete(s.id); }
+        const cur = state.cache.get(s.id);
+        if (cur && !cur._dead) kickWriter(cur);
+      }, maxWait));
+    }
     const doSave = () => {
       saveTimers.delete(s.id);
+      clearDeadline();
       // 长作战一次保存要整份序列化再跨进程送过去（几 MB），压在流式输出中间就是
       // 每两秒一顿的「一卡一卡」。所以等到浏览器空闲再动手。
       const run = () => {
         idleSaves.delete(s.id);
+        clearDeadline();
         kickWriter(s);
       };
-      if (s.items.length > 120 && window.requestIdleCallback) {
+      if (longRun && window.requestIdleCallback) {
         idleSaves.set(s.id, requestIdleCallback(run, { timeout: 4000 }));
         updateSaveState();
       } else {
@@ -1454,7 +1486,7 @@
       }
     };
     // 长作战的保存间隔跟着拉长：记录越大越不值得每 2.5 秒写一次盘
-    saveTimers.set(s.id, setTimeout(doSave, s.items.length > 120 ? 8000 : 2500));
+    saveTimers.set(s.id, setTimeout(doSave, longRun ? 8000 : 2500));
   }
 
   function kickWriter(s) {
@@ -1529,6 +1561,7 @@
       }
     } finally {
       w.inflight = false;
+      if (!w.dirty) { clearTimeout(saveDeadlines.get(s.id)); saveDeadlines.delete(s.id); }
       updateSaveState();
     }
   }
@@ -1582,6 +1615,7 @@
 
   async function send(text) {
     const s = active();
+    if (state.stopping) { toast('正在保存并退出，请稍候…', 2200); return; }
     if (!s || state.runBySession.has(s.id) || state.sending.has(s.id)) return;
     text = (text || '').trim();
     const files = state.pendingFiles.slice();
@@ -1632,6 +1666,7 @@
         if ($('input').value !== rawText || state.pendingFiles.join('\u0001') !== files.join('\u0001')) return;
       }
       if (state.runBySession.has(sid)) return;
+      if (state.stopping) return;
       const alive = state.cache.get(sid);
       if (!alive || alive._dead) return;
 
@@ -1659,7 +1694,7 @@
       scrollBottom();
 
       const runId = uid();
-      const run = { id: runId, sid: s.id, ai, byIndex: new Map(), tools: new Map(), started: now(), ctxSeen: 0 };
+      const run = { id: runId, sid: s.id, ai, byIndex: new Map(), tools: new Map(), msgMaps: new Map(), finalizedMsgs: new Set(), started: now(), ctxSeen: 0, finished: false, stopping: false };
       state.runs.set(runId, run);
       state.runBySession.set(s.id, runId);
       upsertListEntry(s);
@@ -1774,12 +1809,78 @@
   }
 
   // ---------------- 事件流处理 ----------------
+  // 每轮 run 只有唯一终态：done / 启动失败 / 退出收尾 都走 finishRun，
+  // 用 run.finished 保证只收尾一次（重复 done、迟到事件、并发收尾都安全）。
+  function finishRun(run, ev) {
+    if (!run || run.finished) return false;
+    run.finished = true;
+    const s = state.cache.get(run.sid);
+    if (!s) { state.runs.delete(run.id); state.runBySession.delete(run.sid); syncAborting(); return true; }
+    ev = ev || {};
+    const ai = run.ai;
+    ai.live = false;
+    const seal = (b) => {
+      if (!b || b.type !== 'tool') return;
+      if (b.status === 'run' || b.status === 'wait') {
+        b.status = 'err';
+        b.result = b.result || '（未完成）';
+        b.t1 = b.t1 || now();
+        touchBlock(b);
+      }
+      (b.children || []).forEach(seal);
+    };
+    for (const b of ai.blocks) seal(b);
+    const resErr = !!(ai.result && ai.result.isError);
+    const aborted = !!ev.aborted || !!(ai.result && ai.result.aborted);
+    const failed = !!ev.failed || resErr;
+    if (!ai.result) ai.result = { aborted, isError: failed, ms: now() - run.started };
+    else { ai.result.aborted = aborted; ai.result.isError = !!(ai.result.isError || ev.failed); }
+    const hardFail = ai.result.isError && !aborted;
+    ai.result.stars = aborted ? 0 : rateRun(ai, hardFail, false);
+    if (s.id === state.activeId && !aborted) showBanner(ai.result.stars ? 'end' : 'fail', s, ai.result.stars);
+    if (!ai.blocks.length && !aborted && failed) {
+      const i = s.items.indexOf(ai);
+      if (i >= 0) { s.items.splice(i, 1); const el = elOf.get(ai); if (el) el.remove(); }
+    } else markDirty(s, ai);
+    if (aborted) appendItem(s, { kind: 'sys', text: '作战已被博士中止' });
+    state.runs.delete(run.id);
+    state.runBySession.delete(s.id);
+    for (const r of state.reqQueue.filter((q) => q.runId === run.id)) cancelRequest(r.runId, r.reqId);
+    s.updatedAt = now();
+    persist(s, true);
+    upsertListEntry(s);
+    renderRunState();
+    if (s.id === state.activeId) { renderHead(); renderHud(); pinBottom(); }
+    if (!state.runs.size) setLink(hardFail || aborted ? 'err' : 'ok');
+    else if (hardFail) setLink('err');
+    if (document.hidden || s.id !== state.activeId) toast('OP ' + s.code + ' 作战结束');
+    if (!document.hasFocus() && !aborted) notifyDone(s, failed);
+    syncAborting();
+    return true;
+  }
+  let lastAborting = false;
+  function syncAborting() {
+    const aborting = state.stopping || [...state.runs.values()].some((r) => r.stopping && !r.finished);
+    if (aborting === lastAborting) return;
+    lastAborting = aborting;
+    try { if (api.app && api.app.reportAborting) api.app.reportAborting(aborting); } catch { /* ignore */ }
+  }
+
   function handleEvent(ev) {
+    if (!ev || typeof ev !== 'object') return;
     const run = state.runs.get(ev.runId);
     if (ev.type === 'stderr') { sysLog(ev.text); return; }
-    if (ev.type === 'request') { enqueueRequest(ev, run); return; }
+    if (ev.type === 'request') {
+      // 运行已结束 / 正在收尾冻结 / 退出中：迟到或不再接收的权限申请直接明确拒绝
+      if (!run || run.finished || run.closed || state.stopping) {
+        try { Promise.resolve(api.agent.reply(ev.runId, ev.reqId, { decision: 'deny' })).catch(() => {}); } catch { /* ignore */ }
+        return;
+      }
+      enqueueRequest(ev, run);
+      return;
+    }
     if (ev.type === 'request-cancel') { cancelRequest(ev.runId, ev.reqId); return; }
-    if (!run) return;
+    if (!run || run.finished) return;
     if (ev.type === 'zone') return;                    // 旧版自动跟随事件：现在只经用户确认迁移
     const s = state.cache.get(run.sid);
     if (!s) return;
@@ -1788,47 +1889,14 @@
     if (ev.type === 'error') {
       const msg = String(ev.message || '');
       sysLog('[error] ' + msg);
+      run.hadError = true;
       appendItem(s, { kind: 'error', text: explainError(msg), detail: msg.slice(0, 3000) });
       setLink('err');
       return;
     }
     if (ev.type === 'done') {
-      const ai = run.ai;
-      ai.live = false;
-      const seal = (b) => {
-        if (!b || b.type !== 'tool') return;
-        if (b.status === 'run' || b.status === 'wait') {
-          b.status = 'err';
-          b.result = b.result || '（未完成）';
-          b.t1 = b.t1 || now();
-        }
-        (b.children || []).forEach(seal);
-      };
-      for (const b of ai.blocks) seal(b);
-      if (!ai.result) ai.result = { aborted: !!ev.aborted, isError: !!ev.failed, ms: now() - run.started };
-      ai.result.stars = rateRun(ai, ev.failed || ai.result.isError, ev.aborted);
-      if (s.id === state.activeId && !ev.aborted) showBanner(ai.result.stars ? 'end' : 'fail', s, ai.result.stars);
-      if (!ai.blocks.length && !ai.result.aborted && ev.failed) {
-        const i = s.items.indexOf(ai);
-        if (i >= 0) { s.items.splice(i, 1); const el = elOf.get(ai); if (el) el.remove(); }
-      } else markDirty(s, ai);
-      if (ev.aborted) appendItem(s, { kind: 'sys', text: '作战已被博士中止' });
-      state.runs.delete(run.id);
-      state.runBySession.delete(s.id);
-      for (const r of state.reqQueue.filter((q) => q.runId === run.id)) cancelRequest(r.runId, r.reqId);
-      s.updatedAt = now();
-      persist(s, true);
-      upsertListEntry(s);
-      // 后台作战结束时全局状态也要跟着变：以前只在当前作战收尾时才刷，
-      // 用户切去别的作战时舞台一直闪「作战进行中」，托盘也以为还有 run 在跑
-      renderRunState();
-      // 每次作战结束都把视角拉回最底下：战果行是追加在那条回复末尾的，博士
-      // 中途往上翻着看的时候它落在视口外面，结束的反直觉就在这儿。这里不看
-      // nearBottom（那是「跟着输出走」的口径），结束就是结束，一律回到底。
-      if (s.id === state.activeId) { renderHead(); renderHud(); pinBottom(); }
-      if (!state.runs.size && !ev.failed) setLink('ok');
-      if (document.hidden || s.id !== state.activeId) toast('OP ' + s.code + ' 作战结束');
-      if (!document.hasFocus() && !ev.aborted) notifyDone(s, ev.failed || ai.result.isError);
+      finishRun(run, ev);
+      return;
     }
   }
 
@@ -1856,8 +1924,27 @@
   }
 
   function blockByToolId(run, id) { return run.tools.get(id); }
+  // 流式块按「消息 ID + 内容块索引」对齐：同一轮多条消息互不干扰，
+  // 最终 assistant 消息到达时原地覆盖对应块，而不是按出现次数去猜。
+  function streamMap(run, msgId) {
+    if (!run.msgMaps) run.msgMaps = new Map();
+    const key = msgId || '';
+    let m = run.msgMaps.get(key);
+    if (!m) {
+      m = new Map();
+      run.msgMaps.set(key, m);
+      if (run.msgMaps.size > 30) { const first = run.msgMaps.keys().next().value; run.msgMaps.delete(first); }
+    }
+    return m;
+  }
+  function markStream(b, msgId, index) {
+    if (!b) return;
+    try { Object.defineProperty(b, '_stream', { value: { msgId: msgId || '', index }, writable: true, enumerable: false, configurable: true }); } catch { /* ignore */ }
+    touchBlock(b);
+  }
 
   function handleSdk(run, s, m) {
+    if (!m || typeof m !== 'object') return;
     const ai = run.ai;
     switch (m.type) {
       case 'system': {
@@ -1892,35 +1979,55 @@
       }
       case 'stream_event': {
         if (m.parent_tool_use_id) return;
+        if (run.finished) return;
         const e = m.event || {};
-        if (e.type === 'message_start') { run.byIndex = new Map(); run.sText = 0; run.sThink = 0; return; }
+        if (e.type === 'message_start') {
+          run.streamingMsgId = (e.message && e.message.id) || '';
+          streamMap(run, run.streamingMsgId).clear();
+          return;
+        }
         if (e.type === 'content_block_start') {
           const cb = e.content_block || {};
+          const msgId = run.streamingMsgId || '';
+          const map = streamMap(run, msgId);
+          if (map.has(e.index)) return;
           let b = null;
-          if (cb.type === 'text') { b = { type: 'text', text: cb.text || '' }; run.sText = (run.sText || 0) + 1; }
-          else if (cb.type === 'thinking') { b = { type: 'thinking', text: cb.thinking || '' }; run.sThink = (run.sThink || 0) + 1; }
+          if (cb.type === 'text') b = { type: 'text', text: cb.text || '' };
+          else if (cb.type === 'thinking') b = { type: 'thinking', text: cb.thinking || '' };
           else if (cb.type === 'tool_use' || cb.type === 'server_tool_use') {
             b = { type: 'tool', id: cb.id, name: cb.name, status: 'run', partial: '', t0: now() };
             run.tools.set(cb.id, b);
           }
-          if (b) { ai.blocks.push(b); run.byIndex.set(e.index, b); markDirty(s, ai); if (UNIT_TOOL.has(b.name)) refreshUnits(s); }
+          if (b) {
+            markStream(b, msgId, e.index);
+            map.set(e.index, b);
+            ai.blocks.push(b);
+            markDirty(s, ai);
+            if (UNIT_TOOL.has(b.name)) refreshUnits(s);
+            if (s.id === state.activeId) renderHud();
+          }
           return;
         }
         if (e.type === 'content_block_delta') {
-          const b = run.byIndex.get(e.index);
+          const map = streamMap(run, run.streamingMsgId || '');
+          const b = map.get(e.index);
           const d = e.delta || {};
           if (!b) return;
-          if (d.type === 'text_delta') b.text += d.text;
-          else if (d.type === 'thinking_delta') b.text += d.thinking;
-          else if (d.type === 'input_json_delta') b.partial = (b.partial || '') + d.partial_json;
+          if (d.type === 'text_delta') b.text = (b.text || '') + (d.text || '');
+          else if (d.type === 'thinking_delta') b.text = (b.text || '') + (d.thinking || '');
+          else if (d.type === 'input_json_delta') b.partial = (b.partial || '') + (d.partial_json || '');
           else return;
+          touchBlock(b);
           markDirty(s, ai);
+          persist(s);
+          if (b.type === 'tool') refreshUnits(s);
           return;
         }
         return;
       }
       case 'assistant': {
         const content = (m.message && m.message.content) || [];
+        if (!Array.isArray(content)) return;
         if (m.parent_tool_use_id) {
           // 子干员（Task）的工具调用挂到父级下
           const parent = blockByToolId(run, m.parent_tool_use_id);
@@ -1937,27 +2044,58 @@
           refreshUnits(s);
           return;
         }
-        // 逐个块判断有没有流式分片。以前用的是「这条消息有没有任何分片」，
-        // 中转只对流式支持一半（比如只发了思考 / 工具）时，正文会被整段丢掉。
-        let textSeen = 0, thinkSeen = 0;
-        for (const c of content) {
+        const msgId = (m.message && m.message.id) || run.streamingMsgId || '';
+        const map = msgId ? streamMap(run, msgId) : new Map();
+        if (!run.finalizedMsgs) run.finalizedMsgs = new Set();
+        const dup = !!msgId && run.finalizedMsgs.has(msgId);
+        for (let i = 0; i < content.length; i++) {
+          const c = content[i];
+          if (!c || typeof c !== 'object') continue;
           if (c.type === 'tool_use' || c.type === 'server_tool_use') {
             let b = blockByToolId(run, c.id);
-            if (!b) { b = { type: 'tool', id: c.id, name: c.name, status: 'run', t0: now() }; ai.blocks.push(b); run.tools.set(c.id, b); }
+            if (!b) {
+              const sb = map.get(i);
+              if (sb && sb.type === 'tool') b = sb;
+              else { b = { type: 'tool', id: c.id, name: c.name, status: 'run', t0: now() }; ai.blocks.push(b); markStream(b, msgId, i); }
+              map.set(i, b);
+              run.tools.set(c.id, b);
+            }
             b.input = c.input;
             delete b.partial;
+            touchBlock(b);
             if (UNIT_TOOL.has(c.name)) refreshUnits(s);
             if (c.name === 'TodoWrite' && c.input && Array.isArray(c.input.todos)) {
               s.todos = c.input.todos;
               if (s.id === state.activeId) renderHud();
             }
           } else if (c.type === 'text') {
-            if (textSeen++ >= (run.sText || 0)) ai.blocks.push({ type: 'text', text: c.text });
+            let b = map.get(i);
+            if (!b || b.type !== 'text') {
+              if (dup) continue;
+              b = { type: 'text', text: c.text || '' };
+              ai.blocks.push(b);
+              map.set(i, b);
+              markStream(b, msgId, i);
+            } else if (b.text !== (c.text || '')) {
+              b.text = c.text || '';
+              touchBlock(b);
+            }
           } else if (c.type === 'thinking') {
-            if (thinkSeen++ >= (run.sThink || 0)) ai.blocks.push({ type: 'thinking', text: c.thinking || '' });
+            let b = map.get(i);
+            if (!b || b.type !== 'thinking') {
+              if (dup) continue;
+              b = { type: 'thinking', text: c.thinking || '' };
+              ai.blocks.push(b);
+              map.set(i, b);
+              markStream(b, msgId, i);
+            } else if (b.text !== (c.thinking || '')) {
+              b.text = c.thinking || '';
+              touchBlock(b);
+            }
           }
         }
-        run.byIndex = new Map();
+        if (msgId) run.finalizedMsgs.add(msgId);
+        if (run.streamingMsgId === msgId) run.streamingMsgId = '';
         const u = m.message && m.message.usage;
         if (u && applyContextUsage(s, u)) {
           run.ctxSeen = (run.ctxSeen || 0) + 1;   // 这一轮拿到过逐条用量，result 的累积值就不要了
@@ -1971,7 +2109,7 @@
         const content = (m.message && m.message.content) || [];
         if (!Array.isArray(content)) return;
         for (const c of content) {
-          if (c.type !== 'tool_result') continue;
+          if (!c || c.type !== 'tool_result') continue;
           const b = blockByToolId(run, c.tool_use_id);
           if (!b) continue;
           // 显示只用到 8000 字符，存全文没有意义：一次几 MB 的命令输出会让会话文件
@@ -1979,10 +2117,12 @@
           b.result = trunc(resultText(c.content), 32000);
           b.status = c.is_error ? 'err' : 'ok';
           b.t1 = now();
+          touchBlock(b);
           if (c.is_error && /驳回|denied|reject/i.test(b.result)) b.denied = true;
         }
         markDirty(s, ai);
         refreshUnits(s);
+        persist(s, true);
         return;
       }
       case 'result': {
@@ -2007,12 +2147,14 @@
         ai.result = { isError: !!m.is_error, subtype: m.subtype, ms: m.duration_ms, turns: m.num_turns };
         if (m.is_error && m.subtype !== 'success') {
           appendItem(s, { kind: 'error', text: '作战未能完成（' + m.subtype + '）', detail: (m.errors || []).join('\n') || m.result || '' });
+          setLink('err');
         } else if (m.is_error && m.result) {
           appendItem(s, { kind: 'error', text: explainError(String(m.result)), detail: String(m.result) });
           setLink('err');
         }
         markDirty(s, ai);
         if (s.id === state.activeId) renderHud();
+        persist(s, true);
         return;
       }
       default:
@@ -2039,6 +2181,26 @@
   }
 
   // ---------------- 权限申请 / 提问 ----------------
+  let dialogReturnFocus = null;
+  function srSay(text) {
+    const el = $('srLive');
+    if (!el || !text) return;
+    el.textContent = '';
+    setTimeout(() => { el.textContent = text; }, 30);
+  }
+  function restoreDialogFocus() {
+    const el = dialogReturnFocus;
+    dialogReturnFocus = null;
+    if (el && typeof el.focus === 'function' && document.contains(el)) {
+      try { el.focus(); } catch { /* ignore */ }
+    }
+  }
+  function reqFocusables() {
+    const dlg = $('reqDialog');
+    if (!dlg) return [];
+    return [...dlg.querySelectorAll('button, input, select, textarea, [href], [tabindex]:not([tabindex="-1"])')]
+      .filter((x) => !x.disabled && x.offsetParent !== null);
+  }
   function enqueueRequest(ev, run) {
     if (!run) {
       // 作战已经结束才到的迟到事件：直接拒绝，不弹层，也不占队列
@@ -2055,13 +2217,14 @@
     const i = state.reqQueue.findIndex((r) => r.runId === runId && r.reqId === reqId);
     if (i < 0) return;
     state.reqQueue.splice(i, 1);
-    if (i === 0) { $('reqLayer').hidden = true; if (state.reqQueue.length) setTimeout(showRequest, 120); }
+    if (i === 0) { $('reqLayer').hidden = true; restoreDialogFocus(); if (state.reqQueue.length) setTimeout(showRequest, 120); }
   }
   function dropRequest(req) {
     req._done = true;
     const i = state.reqQueue.indexOf(req);
     if (i >= 0) state.reqQueue.splice(i, 1);
     $('reqLayer').hidden = true;
+    if (!state.reqQueue.length) restoreDialogFocus();
     if (state.reqQueue.length) setTimeout(showRequest, 120);
   }
   async function answer(req, result) {
@@ -2117,9 +2280,12 @@
     mk('btn-deny', '驳回', () => answer(req, { decision: 'deny' }));
     if (!plan) mk('btn-ghost', '本次作战始终批准 ' + esc(m.label), () => answer(req, { decision: 'always' }));
     const ok = mk('btn-exec sm', '<span><b>批准</b><small>Approve</small></span>', () => answer(req, { decision: 'allow' }));
+    if ($('reqLayer').hidden) dialogReturnFocus = document.activeElement;
     bringLayer($('reqLayer'));
     $('reqLayer').hidden = false;
-    setTimeout(() => ok.focus(), 30);
+    srSay((plan ? '作战计划审批：' : '权限申请：') + m.label);
+    const safe = btns.querySelector('.btn-deny') || ok;
+    setTimeout(() => { try { (safe || $('reqDialog') || ok).focus(); } catch { /* ignore */ } }, 30);
   }
 
   function showQuestion(req, body, btns) {
@@ -2161,16 +2327,44 @@
       answer(req, { decision: 'allow', answers });
     };
     btns.append(deny, ok);
+    if ($('reqLayer').hidden) dialogReturnFocus = document.activeElement;
     bringLayer($('reqLayer'));
     $('reqLayer').hidden = false;
+    srSay('PRTS 询问：请回答问题');
+    setTimeout(() => {
+      const first = body.querySelector('input') || deny || ok || $('reqDialog');
+      try { first.focus(); } catch { /* ignore */ }
+    }, 30);
   }
 
   // ---------------- 设置 ----------------
-  const SIMPLE = ['fastModel', 'maxThinkingTokens', 'contextWindow', 'permissionMode', 'defaultCwd', 'gitBashPath', 'systemAppend', 'fx', 'theme', 'scheme', 'glass', 'closeAction'];
+  const SIMPLE = ['fastModel', 'maxThinkingTokens', 'contextWindow', 'permissionMode', 'defaultCwd', 'gitBashPath', 'systemAppend', 'fx', 'theme', 'scheme', 'glass', 'closeAction', 'memoryScope'];
+  const MEM_SCOPES = ['all', 'preferences', 'off'];
+  function renderConfigStatus() {
+    const cs = (state.config && state.config.configStatus) || {};
+    const banner = $('configBanner'), txt = $('configBannerText'), err = $('configSaveErr');
+    const bad = !!cs.protected || ['read-error', 'parse-error', 'structure-error'].includes(cs.state);
+    if (banner) {
+      banner.hidden = !bad;
+      if (bad && txt) {
+        txt.textContent = (cs.error || '配置文件无法读取或已损坏，已停止写入以保护原文件') +
+          (cs.backup ? '。原文件已备份到：' + cs.backup : '') +
+          (cs.backupError ? '（备份失败：' + cs.backupError + '）' : '') +
+          '。可手动修复后重启，或点击下面按钮备份原文件并恢复默认配置。';
+      }
+    }
+    if (err) {
+      const e = cs.lastSaveError;
+      err.hidden = !e;
+      if (e) err.textContent = '最近一次配置保存失败：' + e;
+    }
+  }
   function openSettings() {
     const f = $('setForm');
     const c = state.config;
     for (const k of SIMPLE) if (f.elements[k]) f.elements[k].value = c[k] != null ? c[k] : '';
+    f.elements.memoryScope.value = MEM_SCOPES.includes(c.memoryScope) ? c.memoryScope : 'all';
+    f.elements.gpuCompat.checked = c.gpuCompat === true;
     f.elements.bootAnimation.checked = !!c.bootAnimation;
     f.elements.fx.value = ['off', 'normal', 'lite'].includes(c.fx) ? c.fx : 'full';
     f.elements.theme.value = c.theme === 'dark' ? 'dark' : 'light';
@@ -2190,6 +2384,7 @@
     const bm = state.info && state.info.bootMusic;
     $('soundState').textContent = bm ? '已检测到开机音乐：' + baseName(bm.file) : '未放入开机音乐，只播放合成音效';
     closeProvEditor();
+    renderConfigStatus();
     renderProviders();
     renderMemory();
     bringLayer($('setLayer'));
@@ -2200,6 +2395,8 @@
     const f = $('setForm');
     const p = {};
     for (const k of SIMPLE) if (f.elements[k]) p[k] = f.elements[k].value.trim();
+    p.memoryScope = MEM_SCOPES.includes(p.memoryScope) ? p.memoryScope : 'all';
+    p.gpuCompat = !!f.elements.gpuCompat.checked;
     p.bootAnimation = f.elements.bootAnimation.checked;
     p.bootSound = f.elements.bootSound.checked;
     p.backgroundRun = f.elements.backgroundRun.checked;
@@ -2210,13 +2407,29 @@
     return p;
   }
   async function saveSettings() {
-    state.config = await api.config.set(formPatch());
+    const patch = formPatch();
+    const gpuChanged = patch.gpuCompat !== (state.config.gpuCompat === true);
+    let r;
+    try { r = await api.config.set(patch); }
+    catch (e) { r = { ok: false, error: String((e && e.message) || e) }; }
+    if (r && r.config) state.config = r.config;
+    else if (r && r.config === undefined && r.ok !== false) state.config = r;
+    if (!r || r.ok === false) {
+      renderConfigStatus();
+      const msg = (r && r.error) || '主进程无响应';
+      if ($('configSaveErr')) { $('configSaveErr').hidden = false; $('configSaveErr').textContent = '保存失败：' + msg; }
+      srSay('设置保存失败：' + msg);
+      toast('保存失败：' + msg, 4200);
+      return;
+    }
     $('setLayer').hidden = true;
-    toast('终端设置已保存');
+    try { if (window.PRTSSound && PRTSSound.stopPreview) PRTSSound.stopPreview(); } catch { /* ignore */ }
+    toast(gpuChanged ? '终端设置已保存（显卡兼容选项将在下次启动生效）' : '终端设置已保存');
     applySound();
     applyFx();
     renderHud();
     renderModelBtn();
+    renderConfigStatus();
   }
 
   // 发现新版本：独立的提示层，不再占用权限申请那套弹窗（否则「稍后」会把审批队列一起藏掉）。
@@ -2266,15 +2479,31 @@
 
   async function renderMemory() {
     const box = $('memList');
-    if (!api.memory) { box.textContent = ''; return; }
-    const info = await api.memory.info();
+    const st = $('memStatus');
+    if (!api.memory) { box.textContent = ''; if (st) st.textContent = ''; return; }
+    let info = null;
+    try { info = await api.memory.info(); } catch (e) { info = null; }
+    if (!info || !Array.isArray(info.files)) { box.innerHTML = '<div class="prov-empty">读取记忆信息失败。</div>'; if (st) st.textContent = ''; return; }
+    if (st) {
+      const scope = info.scope || (state.config && state.config.memoryScope) || 'all';
+      const scopeText = scope === 'off' ? '已关闭：不读取记忆，也不授权内核访问记忆目录' : scope === 'preferences' ? '仅偏好与项目约定' : '全部记忆';
+      const injected = Array.isArray(info.injected) ? info.injected.length : 0;
+      const meta = info.meta || {};
+      let t = '当前范围：' + scopeText + '；本次注入 ' + injected + ' 条';
+      if (info.files.length) t += '（目录共 ' + info.files.length + ' 条）';
+      if (meta.truncated) t += '；已达字节/字符上限，部分内容被截断';
+      if (meta.skipped && meta.skipped.length) t += '；因类型不在范围而跳过 ' + meta.skipped.length + ' 条';
+      if (meta.failed && meta.failed.length) t += '；读取失败 ' + meta.failed.length + ' 条';
+      if (meta.bytes != null && meta.limitBytes) t += '；' + fmtNum(meta.bytes) + ' / ' + fmtNum(meta.limitBytes) + ' 字节';
+      st.textContent = t;
+    }
     box.innerHTML = info.files.length ? '' : '<div class="prov-empty">还没有记忆。</div>';
     for (const f of info.files) {
       const d = document.createElement('div');
-      d.className = 'mem-item';
+      d.className = 'mem-item' + (f.error ? ' bad' : '');
       d.innerHTML = '<b></b><span></span>';
       d.querySelector('b').textContent = f.name;
-      d.querySelector('span').textContent = f.description;
+      d.querySelector('span').textContent = (f.description || '') + (f.error ? '（读取失败：' + f.error + '）' : '');
       box.appendChild(d);
     }
   }
@@ -2282,10 +2511,26 @@
   // ---------------- API 链路管理 ----------------
   let editingId = null;
   const MDL = window.PRTSModels;
+  const KEY_STORAGE_TEXT = {
+    encrypted: '已加密保存',
+    plain: '未加密保存（系统安全存储不可用）',
+    session: '仅本次使用（未写入磁盘）',
+    unreadable: '密钥无法解密，请重新填写',
+    missing: '未填 Key'
+  };
+  function keyStateText(p) {
+    const ks = p.keyStorage || (p.hasKey ? 'encrypted' : 'missing');
+    const label = KEY_STORAGE_TEXT[ks] || KEY_STORAGE_TEXT.missing;
+    if (!p.hasKey && ks !== 'unreadable') return '未填 Key';
+    if (!p.keyHint) return label;
+    return (ks === 'encrypted' || ks === 'plain' || ks === 'session' ? 'Key ' + p.keyHint + ' · ' : 'Key ' ) + label;
+  }
   function renderProviders() {
     const box = $('provList');
     const list = state.config.providers || [];
-    box.innerHTML = list.length ? '' : '<div class="prov-empty">还没有 API 链路。点下面「添加 API」开始。</div>';
+    const encOff = state.config.encryptionAvailable === false;
+    box.innerHTML = (list.length ? '' : '<div class="prov-empty">还没有 API 链路。点下面「添加 API」开始。</div>') +
+      (encOff ? '<div class="row-note pv-encwarn">系统安全存储当前不可用：新填写的 API Key 无法加密落盘。可在编辑链路时勾选「仅本次使用」，密钥只留在内存中。</div>' : '');
     for (const p of list) {
       const fams = {};
       for (const m of p.models || []) fams[m.family] = (fams[m.family] || 0) + 1;
@@ -2294,13 +2539,14 @@
         return '<span class="pv-fam" style="--c:' + (f ? f[3] : '#9a9890') + '">' + esc(f ? f[1] : '其他') + ' ' + fams[k] + '</span>';
       }).join('');
       const el = document.createElement('div');
-      el.className = 'prov-card' + (p.error ? ' bad' : p.models && p.models.length ? ' good' : '');
+      el.className = 'prov-card' + (p.error ? ' bad' : p.models && p.models.length ? ' good' : '') + (p.keyStorage === 'unreadable' ? ' bad' : '');
       el.innerHTML =
         '<div class="pv-top"><i class="pv-led"></i><b class="pv-name"></b><span class="pv-vendor"></span>' +
         '<span class="pv-btns"><button type="button" data-act="scan" class="btn-ghost sm">侦测</button>' +
+        '<button type="button" data-act="test" class="btn-ghost sm">测试模型</button>' +
         '<button type="button" data-act="edit" class="btn-ghost sm">编辑</button>' +
         '<button type="button" data-act="del" class="btn-ghost sm danger">删除</button></span></div>' +
-        '<div class="pv-meta"><span class="pv-url"></span><span>' + (p.hasKey ? 'Key ' + esc(p.keyHint) : '未填 Key') + '</span>' +
+        '<div class="pv-meta"><span class="pv-url"></span><span class="pv-key"></span>' +
         '<span>' + (p.models && p.models.length ? p.models.length + ' 个模型' : '未获取模型') + '</span>' +
         (p.fetchedAt ? '<span>' + fmtWhen(p.fetchedAt) + ' 侦测</span>' : '') + '</div>' +
         (famHtml ? '<div class="pv-fams">' + famHtml + '</div>' : '') +
@@ -2309,6 +2555,7 @@
       el.querySelector('.pv-name').textContent = p.name;
       el.querySelector('.pv-vendor').textContent = p.vendor || '待侦测';
       el.querySelector('.pv-url').textContent = p.baseUrl || 'https://api.anthropic.com（官方）';
+      el.querySelector('.pv-key').textContent = keyStateText(p);
       if (p.error) el.querySelector('.pv-err').textContent = '侦测失败：' + p.error;
       el.addEventListener('click', async (e) => {
         const b = e.target.closest('[data-act]');
@@ -2317,16 +2564,37 @@
         if (act === 'edit') openProvEditor(p);
         if (act === 'del') {
           if (!confirm('删除链路「' + p.name + '」？')) return;
-          state.config = await api.providers.remove(p.id);
+          try {
+            state.config = await api.providers.remove(p.id);
+          } catch (err) { toast('删除失败：' + String((err && err.message) || err), 3200); }
           renderProviders(); renderModelBtn();
         }
         if (act === 'scan') scanProvider(p.id, el);
+        if (act === 'test') {
+          const sel = state.config.active && state.config.active.providerId === p.id ? state.config.active.model : '';
+          const model = sel || ((p.models || [])[0] && p.models[0].id) || 'claude-sonnet-4-5';
+          if (!confirm('测试模型「' + model + '」会向该链路发送一个很小的真实请求（max_tokens 16），可能产生少量费用。\n这是一次协议连通性测试，结果与名称推断分开显示。继续？')) return;
+          b.disabled = true;
+          const oldText = b.textContent; b.textContent = '测试中…';
+          let res = null;
+          try { res = await api.providers.test(p.id, model); }
+          catch (err) { res = { ok: false, error: String((err && err.message) || err) }; }
+          finally { if (b.isConnected) { b.disabled = false; b.textContent = oldText; } }
+          const protoOk = !!(res && res.ok && res.protocol === true);
+          const detail = res ? (protoOk ? '协议验证通过（' + (res.ms || 0) + 'ms，模型 ' + (res.model || model) + '）' : '协议验证未通过：' + (res.error || (res.body || '').slice(0, 120) || ('HTTP ' + (res.status || 0)))) : '主进程无响应';
+          toast(detail, 5200);
+          let line = el.querySelector('.pv-test');
+          if (!line) { line = document.createElement('div'); line.className = 'row-note pv-test'; el.appendChild(line); }
+          line.textContent = '测试结果：' + detail;
+        }
         if (act === 'addm') {
           const v = el.querySelector('.pv-add input').value.trim();
           if (!v) return;
-          state.config = await api.providers.addModel(p.id, v);
-          renderProviders(); renderModelBtn();
-          toast('已添加模型 ' + MDL.pretty(v));
+          try {
+            state.config = await api.providers.addModel(p.id, v);
+            renderProviders(); renderModelBtn();
+            toast('已添加模型 ' + MDL.pretty(v));
+          } catch (err) { toast('添加失败：' + String((err && err.message) || err), 3200); }
         }
       });
       box.appendChild(el);
@@ -2358,6 +2626,11 @@
     $('peKey').value = '';
     $('peKey').placeholder = p && p.hasKey ? '已保存 ' + p.keyHint + '，留空表示不修改' : 'sk-…';
     $('peOut').textContent = '';
+    const encOff = state.config.encryptionAvailable === false;
+    if ($('peSessionRow')) {
+      $('peSessionRow').hidden = !encOff;
+      $('peSessionOnly').checked = encOff && !!(p && p.keyStorage === 'session');
+    }
     $('provEdit').hidden = false;
     $('provAdd').hidden = true;
     setTimeout(() => $(p ? 'peName' : 'peBase').focus(), 30);
@@ -2365,6 +2638,8 @@
   function closeProvEditor() { $('provEdit').hidden = true; $('provAdd').hidden = false; editingId = null; }
   async function saveProvEditor() {
     const d = { id: editingId || undefined, name: $('peName').value, baseUrl: $('peBase').value, authMode: $('peAuth').value, apiKey: $('peKey').value };
+    const encOff = state.config.encryptionAvailable === false;
+    if (encOff && $('peSessionOnly') && $('peSessionOnly').checked && !$('peSessionRow').hidden) d.sessionOnly = true;
     const out = $('peOut');
     if (!editingId && !d.apiKey.trim()) { out.className = 'test-out err'; out.textContent = '请填写 API Key'; return; }
     out.className = 'test-out';
@@ -2483,7 +2758,10 @@
   async function setEffort(v) {
     const s = active();
     if (s) { s.effort = v; persist(s); }
-    state.config = await api.config.set({ effort: v });
+    try {
+      const r = await api.config.set({ effort: v });
+      state.config = (r && r.config) || r;
+    } catch (e) { toast('保存失败：' + String((e && e.message) || e), 3200); }
     renderEffort();
     renderModelBtn();
     const meta = MDL.EFFORTS.find((x) => x[0] === v);
@@ -2833,7 +3111,10 @@
     const sel = { providerId, model };
     const s = active();
     if (s) { s.model = sel; delete s.route; persist(s, true); }
-    state.config = await api.config.set({ active: sel });
+    try {
+      const r = await api.config.set({ active: sel });
+      state.config = (r && r.config) || r;
+    } catch (e) { toast('保存失败：' + String((e && e.message) || e), 3200); }
     closeModelPop();
     renderModelBtn();
     renderEffort();
@@ -2995,7 +3276,8 @@
       一条 rAF 驱动画布，页面隐藏或动效关闭时只画一条静线；读数类照常更新。 */
   function initLive() {
     const bodyEl = document.body;
-    const fxOff = () => bodyEl.dataset.fx === 'off';
+    const reduceMotion = () => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } };
+    const fxOff = () => bodyEl.dataset.fx === 'off' || bodyEl.classList.contains('fx-lite') || reduceMotion();
     const feed = $('feed');
 
     /* ---------- 右栏卡片：给每条卡加一根扫描线（4.2.1，见 fluid.css） ---------- */
@@ -3672,6 +3954,78 @@
     });
   }
 
+  // ---------------- 退出 / 重载前保存握手 ----------------
+  function waitFor(pred, ms, step) {
+    return new Promise((resolve) => {
+      const t0 = Date.now();
+      const tick = () => {
+        let ok = false;
+        try { ok = !!pred(); } catch { ok = false; }
+        if (ok) return resolve(true);
+        if (Date.now() - t0 >= ms) return resolve(false);
+        setTimeout(tick, step || 40);
+      };
+      tick();
+    });
+  }
+  let quitHandling = false;
+  let rescanState = null;
+  function closeSettings() {
+    $('setLayer').hidden = true;
+    try { if (window.PRTSSound && PRTSSound.stopPreview) PRTSSound.stopPreview(); } catch { /* ignore */ }
+    applySound();                      // 试听只是临时预览：关闭/取消后恢复上次保存的音量与配乐
+  }
+  async function onQuitRequest(payload) {
+    if (quitHandling) return;
+    quitHandling = true;
+    state.stopping = true;
+    syncAborting();
+    try {
+      // 1) 停止接收新任务并收尾冻结：中止在跑的内核运行，最多等 2.5 秒让它们发出终态
+      for (const run of [...state.runs.values()]) {
+        if (run.finished) continue;
+        run.stopping = true;
+        try { api.agent.stop(run.id); } catch { /* ignore */ }
+      }
+      syncAborting();
+      await waitFor(() => state.runs.size === 0, 2500);
+      for (const run of [...state.runs.values()]) finishRun(run, { type: 'done', aborted: true });
+      // 2) 清掉还挂着的权限申请 / 提问（明确拒绝，不让内核空等）
+      for (const req of [...state.reqQueue]) {
+        try { await Promise.resolve(api.agent.reply(req.runId, req.reqId, { decision: 'deny' })); } catch { /* ignore */ }
+        dropRequest(req);
+      }
+      // 3) 提交所有脏数据并等待主进程写入确认
+      const list = [...state.cache.values()].filter((s) => s && !s._dead && s.items && s.items.length);
+      for (const s of list) {
+        clearTimeout(saveTimers.get(s.id)); saveTimers.delete(s.id);
+        const idle = idleSaves.get(s.id);
+        if (idle !== undefined) { try { if (window.cancelIdleCallback) cancelIdleCallback(idle); } catch { /* ignore */ } idleSaves.delete(s.id); }
+        persist(s, true);
+      }
+      await waitFor(() => list.every((s) => {
+        const w = writers.get(s.id);
+        return !w || (!w.inflight && !w.dirty && w.status !== 'failed');
+      }), 9000);
+      const failed = list.filter((s) => {
+        const w = writers.get(s.id);
+        return w && (w.inflight || w.dirty || w.status === 'failed');
+      });
+      const result = failed.length
+        ? { ok: false, error: failed.length + ' 条作战记录未能写入磁盘（可能磁盘已满或被占用）' }
+        : { ok: true };
+      try { await api.app.quitReady(result); } catch { /* ignore */ }
+    } finally {
+      quitHandling = false;
+    }
+  }
+  function onQuitCancel() {
+    state.stopping = false;
+    quitHandling = false;
+    syncAborting();
+    toast('已取消退出，可以继续操作', 2200);
+  }
+
   // ---------------- 初始化 ----------------
   async function init() {
     if (api.isDemo) $('demoBadge').hidden = false;
@@ -3682,6 +4036,10 @@
       if (Array.isArray(list)) list.forEach(queueZoneSuggestion);
     });
     state.config = await api.config.get();
+    if (state.config && state.config.configStatus && state.config.configStatus.protected) {
+      sysLog('[warn] 配置文件异常，已停止写入以保护原文件：' + (state.config.configStatus.error || ''));
+      toast('配置文件异常，已停止写入；请到终端设置查看或恢复配置', 6000);
+    }
     state.info = await api.app.info();
     if (state.info && state.info.elevated) {
       sysLog('[warn] PRTS 以管理员身份运行：Windows 不允许把文件从资源管理器拖进管理员窗口，页面收不到 drop 事件。');
@@ -3781,6 +4139,8 @@
 
     // 事件
     api.agent.onEvent(handleEvent);
+    if (api.app && api.app.onQuitRequest) api.app.onQuitRequest(onQuitRequest);
+    if (api.app && api.app.onQuitCancel) api.app.onQuitCancel(onQuitCancel);
     // 主进程那边改了关闭方式（托盘菜单 / 关窗时勾了「记住」）就同步到设置里
     if (api.app && api.app.onPolicy) api.app.onPolicy((p) => { if (p && state.config) state.config.closeAction = p.closeAction; });
     if (api.app && api.app.onToast) api.app.onToast((t) => toast(t, 2600));
@@ -3790,7 +4150,7 @@
     $('winClose').onclick = () => api.win.close();
     // 收进托盘 / 完全退出：这两个按钮不经过关闭策略，是博士明确的意图
     $('trayNow').onclick = () => {
-      if (api.app && api.app.hideToTray) { $('setLayer').hidden = true; api.app.hideToTray(); }
+      if (api.app && api.app.hideToTray) { closeSettings(); api.app.hideToTray(); }
     };
     $('quitNow').onclick = () => {
       const running = state.runs.size;
@@ -3800,8 +4160,19 @@
     };
     $('newOp').onclick = startNew;
     $('openSettings').onclick = openSettings;
-    $('setClose').onclick = $('setCancel').onclick = () => ($('setLayer').hidden = true);
+    $('setClose').onclick = $('setCancel').onclick = closeSettings;
     $('setSave').onclick = saveSettings;
+    if ($('configRecover')) $('configRecover').onclick = async () => {
+      if (!confirm('将先把当前无法读取/损坏的配置文件备份为 .corrupt-时间戳 副本，然后重置为默认配置（API 链路与密钥需要重新填写）。\n确定恢复？')) return;
+      let r = null;
+      try { r = await api.config.recover(); } catch (e) { r = { ok: false, error: String((e && e.message) || e) }; }
+      if (r && r.config) state.config = r.config;
+      renderConfigStatus();
+      if (r && r.ok) {
+        renderProviders(); renderMemory(); renderModelBtn(); renderHud();
+        toast('已备份原文件并恢复默认配置，请重新填写 API 链路', 4200);
+      } else toast('恢复失败：' + ((r && r.error) || '未知错误'), 4200);
+    };
     $('provAdd').onclick = () => openProvEditor(null);
     $('memOpen').onclick = () => api.memory && api.memory.open();
     $('peCancel').onclick = closeProvEditor;
@@ -3823,10 +4194,40 @@
     });
     $('modelManage').onclick = () => { closeModelPop(); openSettings(); };
     $('modelRescan').onclick = async () => {
-      $('modelRescan').textContent = '侦测中……';
-      for (const p of state.config.providers) await scanProvider(p.id);
-      $('modelRescan').textContent = '重新侦测';
-      renderModelList();
+      const btn = $('modelRescan');
+      if (btn.dataset.busy === '1') { // 再次点击 = 取消排队中的链路（已在进行的请求返回后不再继续后续链路）
+        rescanState = null;
+        btn.dataset.busy = '';
+        btn.dataset.cancel = '';
+        btn.textContent = '重新侦测';
+        toast('已取消排队中的链路侦测', 2200);
+        renderModelList();
+        return;
+      }
+      const token = {};
+      rescanState = token;
+      btn.dataset.busy = '1';
+      btn.textContent = '侦测中……（点击取消）';
+      const list = (state.config.providers || []).slice();
+      let idx = 0;
+      const worker = async () => {
+        while (idx < list.length && rescanState === token) {
+          const p = list[idx++];
+          try { await scanProvider(p.id); } catch (e) { toast('侦测失败（' + p.name + '）：' + ((e && e.message) || e), 3000); }
+        }
+      };
+      try {
+        await Promise.all([worker(), worker()]);
+        if (rescanState === token) toast('全部链路侦测完成');
+      } finally {
+        if (rescanState === token) {
+          rescanState = null;
+          btn.dataset.busy = '';
+          btn.dataset.cancel = '';
+          btn.textContent = '重新侦测';
+        }
+        renderModelList();
+      }
     };
     document.addEventListener('mousedown', (e) => { if (!$('modelPop').hidden && !e.target.closest('#mdlWrap') && !e.target.closest('#modelPop')) closeModelPop(); });
     $('resetPrompt').onclick = () => ($('setForm').elements.systemAppend.value = state.config.defaultSystemAppend || '');
@@ -3836,6 +4237,7 @@
       const f = $('setForm');
       PRTSSound.configure({ enabled: true, volume: parseInt(f.elements.soundVolume.value, 10) / 100, score: f.elements.score.value });
       PRTSSound.test();
+      toast('试听中……关闭或取消设置后会恢复为上次保存的音效配置', 2200);
     };
     $('soundOpen').onclick = () => api.app.openSounds && api.app.openSounds();
     $('pickDefaultCwd').onclick = async () => { const p = await api.fs.pickFolder(); if (p) $('setForm').elements.defaultCwd.value = p; };
@@ -3846,22 +4248,37 @@
       $('updOpen').hidden = true;
       try {
         const r = await api.update.check();
-        if (!r || !r.ok) {
-          $('updState').textContent = '检查失败：' + ((r && r.error) || '未知错误');
-        } else if (r.hasUpdate) {
-          $('updState').textContent = '有新版本 v' + r.latest;
-          $('updOpen').dataset.url = r.url;
-          $('updOpen').hidden = false;
-        } else {
+        if (!r) {
+          $('updState').textContent = '检查失败：主进程无响应';
+        } else if (r.status === 'update' || (r.ok && r.hasUpdate)) {
+          $('updState').textContent = '有新版本 v' + r.latest + '（当前 v' + r.current + '）';
+          $('updOpen').dataset.url = r.url || '';
+          $('updOpen').hidden = !r.url;
+        } else if (r.status === 'latest') {
           $('updState').textContent = '已是最新版本（v' + r.current + '）';
+        } else if (r.status === 'uncomparable') {
+          $('updState').textContent = '无法比较版本号（当前 ' + (r.current || '?') + '，最新 ' + (r.latest || '?') + '）';
+        } else if (r.status === 'metadata') {
+          $('updState').textContent = '检查失败：发布信息异常' + (r.error ? '（' + r.error + '）' : '');
+        } else if (r.status === 'network') {
+          $('updState').textContent = '检查失败：网络不可用' + (r.error ? '（' + r.error + '）' : '');
+        } else if (!r.ok) {
+          $('updState').textContent = '检查失败：' + (r.error || '未知错误');
+        } else {
+          $('updState').textContent = '已是最新版本（v' + (r.current || '?') + '）';
         }
+      } catch (e) {
+        $('updState').textContent = '检查失败：' + ((e && e.message) || e);
       } finally {
         btn.disabled = false;
       }
     };
-    $('updOpen').onclick = () => {
+    $('updOpen').onclick = async () => {
       const url = $('updOpen').dataset.url;
-      if (url) api.update.open(url);
+      if (!url) return;
+      let r = null;
+      try { r = await api.update.open(url); } catch (e) { r = { ok: false, error: String((e && e.message) || e) }; }
+      if (r && r.ok === false) toast('无法打开更新页面：' + (r.error || '未知错误'), 2800);
     };
     $('setForm').addEventListener('submit', (e) => { e.preventDefault(); saveSettings(); });
 
@@ -3881,7 +4298,10 @@
     });
     $('stopBtn').onclick = () => {
       const runId = state.runBySession.get(state.activeId);
-      if (runId) api.agent.stop(runId);
+      if (!runId) return;
+      const run = state.runs.get(runId);
+      if (run) { run.stopping = true; syncAborting(); }
+      api.agent.stop(runId);
     };
     $('attachBtn').onclick = async () => {
       const sid = state.activeId;
@@ -4014,6 +4434,18 @@
     // 快捷键
     document.addEventListener('keydown', (e) => {
       // Esc 只作用于当前最顶层的可见弹层，不穿透到下层
+      if (e.key === 'Tab') {
+        const top = topLayer();
+        if (top && top.id === 'reqLayer') {
+          const list = reqFocusables();
+          if (list.length) {
+            const first = list[0], last = list[list.length - 1];
+            if (!top.contains(document.activeElement)) { e.preventDefault(); (e.shiftKey ? last : first).focus(); return; }
+            if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); return; }
+            if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); return; }
+          }
+        }
+      }
       if (e.key === 'Escape') {
         const top = topLayer();
         if (top) {
@@ -4023,7 +4455,7 @@
             return;                         // 提问层不响应 Esc，也不影响下层
           }
           e.preventDefault();
-          top.hidden = true;
+          if (top.id === 'setLayer') closeSettings(); else top.hidden = true;
           return;
         }
       }

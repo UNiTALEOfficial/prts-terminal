@@ -31,12 +31,24 @@ Say ('  版本：' + $Version)
 Line
 
 $fail = 0
+$resultFile = Join-Path $env:TEMP ('prts-sync-result-' + [guid]::NewGuid().ToString('N') + '.json')
+try { Remove-Item -LiteralPath $resultFile -Force -ErrorAction SilentlyContinue } catch { }
 $sync = Join-Path $Root 'tools\github-sync.ps1'
+$commitSha = ''
 if (Test-Path -LiteralPath $sync) {
   Say '> 1/2 同步源码到 GitHub…' 'Cyan'
   try {
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $sync -Root $Root -Version $Version
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $sync -Root $Root -Version $Version -ResultFile $resultFile
     if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw ('退出码 ' + $LASTEXITCODE) }
+    $res = $null
+    if (Test-Path -LiteralPath $resultFile) {
+      try { $res = Get-Content -LiteralPath $resultFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $res = $null }
+    }
+    if ($null -eq $res) { throw '同步没有返回结果文件' }
+    if ($res.ok -ne $true) { throw ('同步结果不是成功：' + [string]$res.error) }
+    $commitSha = [string]$res.commit
+    if ($commitSha -notmatch '^[0-9a-fA-F]{40}$') { throw ('同步结果缺少合法的 commit（' + $commitSha + '）') }
+    Say ('  已同步到提交 ' + $commitSha.Substring(0, 12)) 'DarkGray'
   } catch {
     Say ('> 源码同步失败：' + $_.Exception.Message) 'Yellow'
     $fail = 1
@@ -45,20 +57,24 @@ if (Test-Path -LiteralPath $sync) {
   Say '> 找不到 tools\github-sync.ps1，跳过源码同步。' 'Yellow'
   $fail = 1
 }
+try { Remove-Item -LiteralPath $resultFile -Force -ErrorAction SilentlyContinue } catch { }
 
-$pub = Join-Path $Root 'tools\publish-release.ps1'
-if (Test-Path -LiteralPath $pub) {
-  Say '> 2/2 发布 Release…' 'Cyan'
-  try {
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $pub
-    if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw ('退出码 ' + $LASTEXITCODE) }
-  } catch {
-    Say ('> Release 发布失败：' + $_.Exception.Message) 'Yellow'
+# 源码同步失败时绝不发布 Release：否则会把安装包挂到旧的 / 不存在的提交上
+if (-not $fail) {
+  $pub = Join-Path $Root 'tools\publish-release.ps1'
+  if (Test-Path -LiteralPath $pub) {
+    Say '> 2/2 发布 Release…' 'Cyan'
+    try {
+      & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $pub -CommitSha $commitSha
+      if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw ('退出码 ' + $LASTEXITCODE) }
+    } catch {
+      Say ('> Release 发布失败：' + $_.Exception.Message) 'Yellow'
+      $fail = 1
+    }
+  } else {
+    Say '> 找不到 tools\publish-release.ps1，跳过 Release 发布。' 'Yellow'
     $fail = 1
   }
-} else {
-  Say '> 找不到 tools\publish-release.ps1，跳过 Release 发布。' 'Yellow'
-  $fail = 1
 }
 
 Line

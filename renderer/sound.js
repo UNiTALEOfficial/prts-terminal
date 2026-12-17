@@ -525,19 +525,26 @@
     try {
       if (music) { try { music.pause(); } catch { /* ignore */ } music = null; }
       dropMusicNodes();
-      music = new Audio(url);
-      music.preload = 'auto';
-      musicGain = ctx.createGain();
-      musicGain.gain.value = 0.0001;
-      musicSrc = ctx.createMediaElementSource(music);
-      musicSrc.connect(musicGain);
-      musicGain.connect(master);
-      music.play().then(() => {
+      const m = new Audio(url);
+      music = m;
+      m.preload = 'auto';
+      const g = ctx.createGain();
+      musicGain = g;
+      g.gain.value = 0.0001;
+      musicSrc = ctx.createMediaElementSource(m);
+      musicSrc.connect(g);
+      g.connect(master);
+      m.play().then(() => {
+        // 异步回调里只操作自己这一次创建的实例：期间若已切歌 / 淡出，旧回调不得干扰新实例
+        if (music !== m) return;
         musicOn = true;
-        musicGain.gain.setTargetAtTime(0.9, ctx.currentTime, 0.25);
+        g.gain.setTargetAtTime(0.9, ctx.currentTime, 0.25);
         // bootStart 可能已经排好了合成配乐（或在 playMusic 之后才排），两条都掐掉
         if (bootBus) bootBus.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.08);
-      }).catch(() => { music = null; dropMusicNodes(); });
+      }).catch(() => {
+        if (music !== m) return;
+        music = null; dropMusicNodes();
+      });
     } catch { music = null; dropMusicNodes(); }
   }
   function fadeMusic(sec) {
@@ -608,17 +615,37 @@
   }
 
   /** 设置里的试听：放一段开头（静场 + 主题前两小节），再接锁定和弦，几秒钟能听出味道 */
+  let previewSeq = 0;
+  let previewBus = null;
+  function stopPreview() {
+    previewSeq++;
+    const old = previewBus;
+    previewBus = null;
+    if (old && ctx) {
+      try { old.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.03); } catch { /* ignore */ }
+      setTimeout(() => { try { old.disconnect(); } catch { /* ignore */ } }, 300);
+      if (bootBus === old) bootBus = null;
+    }
+  }
   function preview() {
     if (!ensure()) return;
+    stopPreview();
+    const token = ++previewSeq;
     lagT = 0;
-    if (bootBus) { try { bootBus.disconnect(); } catch { /* ignore */ } }
-    bootBus = ctx.createGain();
-    bootBus.gain.value = 1;
-    bootBus.connect(sfx);
+    const bus = ctx.createGain();
+    bus.gain.value = 1;
+    bus.connect(sfx);
+    bootBus = bus; previewBus = bus;
     if (scoreStyle === 'ambient') { ambientLock(); return; }
     scoreStart({ prelude: 240, rebuild: 2600, freeze: 0, burst: 0, gather: 0 });
-    setTimeout(() => { try { if (bootBus) lifelineLock(); } catch { /* ignore */ } }, 3050);
-    setTimeout(() => { try { if (bootBus) gate(); } catch { /* ignore */ } }, 3400);
+    setTimeout(() => {
+      if (token !== previewSeq || previewBus !== bus) return;
+      try { lifelineLock(); } catch { /* ignore */ }
+    }, 3050);
+    setTimeout(() => {
+      if (token !== previewSeq || previewBus !== bus) return;
+      try { gate(); } catch { /* ignore */ }
+    }, 3400);
   }
 
   // 音频只是气氛：任何一次合成失败都不允许把调用方（开机动画、界面）拖死。
@@ -628,6 +655,8 @@
     bootBurst: safe(bootBurst), bootGather: safe(bootGather), bootLock: safe(bootLock),
     decodeTicks: safe(decodeTicks), bootCut: safe(bootCut), fadeScore: safe(fadeScore),
     gate: safe(gate), online: safe(online), playMusic: safe(playMusic), fadeMusic: safe(fadeMusic),
-    level, test: preview, warm
+    level, test: preview, stopPreview: safe(stopPreview), warm
   };
+  // 供无头测试读取内部状态（不影响页面行为）
+  if (typeof window !== 'undefined') window.__PRTSSoundInternals = { get state() { return { enabled, volume, scoreStyle, bootBus: !!bootBus, previewBus: !!previewBus, previewSeq, musicOn, hasMusic: !!music, ctxState: ctx ? ctx.state : 'none' }; }, setAudioFactory(f) { window.Audio = f; } };
 })();

@@ -2157,7 +2157,7 @@ void main() {
       }
     };
     const wake = () => {
-      if (!raf && !dead) raf = requestAnimationFrame(frame);
+      if (!raf && !dead && !document.hidden) raf = requestAnimationFrame(frame);
     };
     const invalidateAll = () => {
       for (const v of views) v.dirty = true;
@@ -2371,6 +2371,11 @@ void main() {
     new MutationObserver(invalidateAll).observe(document.body, { attributes: true, attributeFilter: ["data-theme"], subtree: true });
     window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", invalidateAll);
     window.addEventListener("resize", invalidateAll, { passive: true });
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        if (raf) { cancelAnimationFrame(raf); raf = 0; last = 0; }
+      } else invalidateAll();
+    });
     glCanvas.addEventListener("webglcontextlost", () => {
       dead = true;
       for (const v of views) {

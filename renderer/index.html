@@ -415,7 +415,7 @@
 
 <!-- ========== 权限申请 / 提问 ========== -->
 <div id="reqLayer" class="layer" hidden>
-  <div class="dialog req" role="dialog" aria-modal="true" aria-labelledby="reqTitle">
+  <div class="dialog req" id="reqDialog" role="dialog" aria-modal="true" aria-labelledby="reqTitle" aria-describedby="reqSub" tabindex="-1">
     <div class="dlg-stripe"></div>
     <i class="brk inset" aria-hidden="true"></i>
     <div class="dlg-h"><b id="reqTitle">权限申请</b><small id="reqSub">Authorization required</small></div>
@@ -453,6 +453,14 @@
     <i class="brk inset" aria-hidden="true"></i>
     <div class="dlg-h"><b id="setTitle">终端设置</b><small>Config</small><button class="dlg-x" id="setClose" aria-label="关闭">×</button></div>
     <form id="setForm" class="dlg-body form">
+      <div id="configBanner" class="config-banner" role="alert" hidden>
+        <b>配置文件异常</b>
+        <span id="configBannerText"></span>
+        <div class="row-btns">
+          <button type="button" id="configRecover" class="btn-ghost sm danger">备份原文件并重置配置</button>
+        </div>
+      </div>
+      <div id="configSaveErr" class="config-banner" role="alert" hidden></div>
       <fieldset>
         <legend>API 链路</legend>
         <p class="row-note">可以添加多条 API。保存后会自动识别服务方并拉取可用模型，所有模型都会出现在「执行」左侧的模型选择器里。</p>
@@ -470,6 +478,7 @@
           </div>
           <label>Base URL<input id="peBase" autocomplete="off" placeholder="https://你的中转地址（不要带 /v1，留空为 Anthropic 官方）"></label>
           <label>API Key<input id="peKey" type="password" autocomplete="off" placeholder="sk-…（编辑已有链路时留空表示不修改）"></label>
+          <label class="check" id="peSessionRow" hidden><input type="checkbox" id="peSessionOnly"> 系统安全存储不可用：密钥仅本次使用（只保存在内存，不写入磁盘）</label>
           <div class="row-btns">
             <button type="button" id="peCancel" class="btn-ghost sm">取消</button>
             <button type="button" id="peSave" class="btn-exec sm"><span><b>保存并侦测</b><small>Save &amp; scan</small></span></button>
@@ -524,9 +533,22 @@
       </fieldset>
       <fieldset>
         <legend>长期记忆</legend>
-        <p class="row-note">PRTS 每次作战都会读取这里的记忆（你的偏好、各门作业的格式约定等）。你让它「记住」什么，它会自己写进去；也可以直接打开文件夹手动编辑。</p>
+        <p class="row-note">PRTS 每次作战都会按下面选择的范围读取这里的记忆（你的偏好、各门作业的格式约定等）。你让它「记住」什么，它会自己写进去；也可以直接打开文件夹手动编辑。</p>
+        <label>注入范围
+          <select name="memoryScope">
+            <option value="all">全部记忆（Markdown 格式的偏好、项目约定与参考资料）</option>
+            <option value="preferences">仅偏好与项目约定（只读取 type 为 feedback / project / user 的条目）</option>
+            <option value="off">关闭（不读取、不授权内核访问记忆目录，也不附加写记忆指令）</option>
+          </select>
+        </label>
+        <div id="memStatus" class="row-note"></div>
         <div id="memList" class="mem-list"></div>
         <div class="row-btns"><button type="button" id="memOpen" class="btn-ghost sm">打开记忆文件夹</button></div>
+      </fieldset>
+      <fieldset>
+        <legend>性能与兼容</legend>
+        <label class="check"><input type="checkbox" name="gpuCompat"> 启用显卡兼容选项（忽略 Chromium GPU 黑名单并强制使用高性能独显，重启后生效；仅在确有卡顿、花屏或帧率异常时开启）</label>
+        <p class="row-note">默认关闭，由 Chromium 自行选择显卡。开启后会在下次启动时追加 ignore-gpu-blocklist 与 force_high_performance_gpu。</p>
       </fieldset>
       <fieldset>
         <legend>人格与外观</legend>
@@ -582,6 +604,7 @@
 </div>
 
 <div id="toast" class="toast" hidden></div>
+<div id="srLive" aria-live="polite" aria-atomic="true" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap"></div>
 <div id="opMenu" class="op-menu" hidden role="menu">
   <button type="button" data-act="rename" role="menuitem"><b>重命名</b><small>F2</small></button>
   <button type="button" data-act="zone" role="menuitem"><b>打开部署区域</b><small>Folder</small></button>

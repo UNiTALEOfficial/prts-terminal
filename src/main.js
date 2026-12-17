@@ -2,21 +2,26 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, nativeImage, Tray, Menu, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const { execFileSync } = require('child_process');
+const { execFile } = require('child_process');
 const store = require('./store');
 const agent = require('./agent');
 const detect = require('./detect');
 const updatecheck = require('./updatecheck');
 const { buildCtxMenu } = require('./ctxmenu');
+const openpolicy = require('./openpolicy');
+const { decideClose } = require('./closepolicy');
 
-// 启用 GPU 加速（部分显卡被 Chromium 列入黑名单时会退回软件渲染，导致动画卡顿）
-app.commandLine.appendSwitch('ignore-gpu-blocklist');
-app.commandLine.appendSwitch('enable-gpu-rasterization');
-app.commandLine.appendSwitch('enable-zero-copy');
-// 双显卡笔记本上 Chromium 默认挑省电核显。PRTS 的界面是整屏磨砂玻璃 +
-// 极光底，核显上常驻只有 ~41fps、入场时还会掉到十几帧；切到独显后
-// 常驻 ~125fps。没有独显的机器上这条是空操作。
-app.commandLine.appendSwitch('force_high_performance_gpu');
+// 显卡兼容开关：只有用户在设置里显式开启（gpuCompat=true，经实测确需）才追加。
+// 以前无条件启用 ignore-gpu-blocklist / force_high_performance_gpu，在部分核显或
+// 双显卡机器上反而会触发驱动不稳定；默认跟随 Chromium 自己的判断。
+let GPU_COMPAT = false;
+try { GPU_COMPAT = store.getPublicConfig().gpuCompat === true; } catch { GPU_COMPAT = false; }
+if (GPU_COMPAT) {
+  app.commandLine.appendSwitch('ignore-gpu-blocklist');
+  app.commandLine.appendSwitch('enable-gpu-rasterization');
+  app.commandLine.appendSwitch('enable-zero-copy');
+  app.commandLine.appendSwitch('force_high_performance_gpu');
+}
 // 开机音效不需要先点击就能播放
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
@@ -29,8 +34,12 @@ const IS_PRIMARY = app.requestSingleInstanceLock();
 if (!IS_PRIMARY) {
   app.quit();
 } else {
-  // 第二个实例：把已经在托盘里的窗口叫回来（不能只是 show，最小化 / 隐藏都要还原）
-  app.on('second-instance', () => showWin());
+  // 第二个实例：带 --prts-graceful-quit 时是更新器请求优雅退出（走保存握手）；
+  // 否则把已经在托盘里的窗口叫回来（不能只是 show，最小化 / 隐藏都要还原）
+  app.on('second-instance', (_e, argv) => {
+    if (Array.isArray(argv) && argv.includes('--prts-graceful-quit')) { quitForReal(); return; }
+    showWin();
+  });
 }
 
 // ---------- 博士自己的音频：安装目录下的 sounds 文件夹（更新程序不会动它） ----------
@@ -79,9 +88,26 @@ let updatePrompted = false;      // 本次运行只自动提醒一次，重载�
 //   quit 照旧直接退出
 // 无论哪种，真的退出前都要先把正在跑的 run 收干净，否则子进程会挂在那儿。
 let tray = null;
-let reallyQuitting = false;      // 由「退出 PRTS」菜单 / 空壳退出流程置位，绕过关窗拦截
+let reallyQuitting = false;      // 保存退出握手完成、允许真的退出
+let quitInFlight = false;        // 正在走退出/重载前的保存握手，期间拦截重复关闭
+let quitWaiter = null;           // 主进程等待渲染层 app:quit-ready 的一次性回调
 let closeAsking = false;         // 三选一对话框开着的时候别叠第二个
-let runningRuns = 0;             // 渲染层每次上报，托盘标题用它
+let reportedRuns = 0;            // 渲染层上报的运行数（只作为下界，主进程用 agent.activeCount 校正）
+let rendererAborting = false;    // 渲染层报告正在中止/收尾任务
+let runningRuns = 0;             // = max(主进程活动 run 数, 渲染层上报数)，托盘与关窗提示用它
+
+function refreshRuns() {
+  let active = 0;
+  try { active = agent.activeCount(); } catch { active = 0; }
+  const next = Math.max(active, reportedRuns);
+  const before = runningRuns;
+  runningRuns = next;
+  if (before > 0 && next === 0 && win && !win.isDestroyed() && !win.isVisible()) {
+    try { win.webContents.setBackgroundThrottling(true); } catch { /* ignore */ }
+  }
+  refreshTray();
+  return runningRuns;
+}
 
 function closePolicy() {
   try { return store.getPublicConfig().closeAction || 'ask'; } catch { return 'ask'; }
@@ -179,38 +205,148 @@ function hideToTray(firstTime) {
   }
 }
 
-// 真的退出：先把内核里的 run 全部中止（子进程会跟着退出），再退
-function quitForReal() {
+// 向渲染层发退出握手：渲染层停止接收新任务 → 收尾冻结 → 提交脏数据并等写入确认 → 回 app:quit-ready。
+// 主进程最多等 12 秒；超时或渲染层报失败由下面 gracefulQuit 弹窗让博士选择重试/放弃/取消。
+function requestRendererQuit(reason, timeoutMs) {
+  return new Promise((resolve) => {
+    if (!win || win.isDestroyed() || !win.webContents || win.webContents.isCrashed()) {
+      resolve({ ok: true, renderer: false });
+      return;
+    }
+    let settled = false;
+    const finish = (r) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (quitWaiter === finish) quitWaiter = null;
+      resolve(r || { ok: false, error: '退出握手未返回结果' });
+    };
+    const timer = setTimeout(() => finish({ ok: false, timeout: true, error: '等待界面保存超时' }), timeoutMs || 12000);
+    quitWaiter = finish;
+    try { win.webContents.send('app:quit-request', { reason: reason || 'quit' }); }
+    catch (e) { finish({ ok: false, error: String((e && e.message) || e) }); }
+  });
+}
+
+// 真正退出的唯一出口：先让渲染层提交数据，再停内核、销毁托盘、quit。
+async function gracefulQuit(reason) {
+  if (quitInFlight) return;
+  quitInFlight = true;
+  for (;;) {
+    let r;
+    try { r = await requestRendererQuit(reason, 12000); } catch (e) { r = { ok: false, error: String((e && e.message) || e) }; }
+    if (r && r.ok) { doQuit(); return; }
+    // 失败或超时：保存恢复副本由渲染层负责；这里给博士「重试保存 / 放弃并退出 / 取消退出」
+    let choice = 1;
+    try {
+      if (win && !win.isDestroyed()) {
+        const dlg = await dialog.showMessageBox(win, {
+          type: 'warning',
+          title: 'PRTS Terminal',
+          message: r && r.timeout ? '等待界面保存超时' : '退出前保存失败',
+          detail: (r && r.error ? String(r.error) + '\n\n' : '') + '直接退出可能丢失尚未写入磁盘的最新内容。',
+          buttons: ['重试保存', '放弃并退出', '取消退出'],
+          defaultId: 0,
+          cancelId: 2,
+          noLink: true
+        });
+        choice = dlg.response;
+      } else {
+        // 没有窗口时无从重试，直接退出
+        choice = 1;
+      }
+    } catch { choice = 1; }
+    if (choice === 0) continue;
+    if (choice === 1) { doQuit(); return; }
+    quitInFlight = false;
+    reallyQuitting = false;
+    // 博士选择了「取消退出」：通知渲染层恢复接收任务
+    try { if (win && !win.isDestroyed()) win.webContents.send('app:quit-cancel', { reason: reason || 'quit' }); } catch { /* ignore */ }
+    return;
+  }
+}
+
+function doQuit() {
   reallyQuitting = true;
   try { agent.stopAll(); } catch { /* ignore */ }
   if (tray) { try { tray.destroy(); } catch { /* ignore */ } tray = null; }
   app.quit();
 }
 
+// 「完全退出」菜单 / 界面退出按钮：走保存握手后退出
+function quitForReal() {
+  if (quitInFlight) return;
+  gracefulQuit('menu');
+}
+
+// 重载页面前也先提交脏数据（例如 Ctrl+Shift+R），再中止内核并重载
+async function gracefulReload() {
+  if (quitInFlight) return;
+  quitInFlight = true;
+  try {
+    const r = await requestRendererQuit('reload', 8000);
+    if (!r || !r.ok) {
+      // 保存失败/超时时重载同样有丢失风险：问一句
+      let choice = 1;
+      try {
+        if (win && !win.isDestroyed()) {
+          const dlg = await dialog.showMessageBox(win, {
+            type: 'warning', title: 'PRTS Terminal', message: r && r.timeout ? '重载前保存超时' : '重载前保存失败',
+            detail: (r && r.error ? String(r.error) + '\n\n' : '') + '继续重载可能丢失尚未写入磁盘的内容。',
+            buttons: ['取消重载', '仍然重载'], defaultId: 0, cancelId: 0, noLink: true
+          });
+          choice = dlg.response;
+        }
+      } catch { choice = 0; }
+      if (choice === 0) {
+        try { if (win && !win.isDestroyed()) win.webContents.send('app:quit-cancel', { reason: 'reload' }); } catch { /* ignore */ }
+        return;
+      }
+    }
+    try { agent.stopAll(); } catch { /* ignore */ }
+    if (win && !win.isDestroyed()) win.webContents.reload();
+  } finally {
+    quitInFlight = false;
+  }
+}
+
 // 点 × 时按策略走；返回 true 表示「不关，留在后台」
 function interceptClose() {
   if (reallyQuitting) return false;
-  const pol = closePolicy();
-  if (pol === 'tray') {
-    const bg = (() => { try { return store.getPublicConfig().backgroundRun !== false; } catch { return true; } })();
-    // 作战中又不允许后台运行：退回直接退出，别把跑着的活留成孤儿
-    if (runningRuns > 0 && !bg) return false;
+  if (quitInFlight) return true;
+  let bg = true;
+  try { bg = store.getPublicConfig().backgroundRun !== false; } catch { bg = true; }
+  const decision = decideClose({ policy: closePolicy(), backgroundRun: bg, running: runningRuns, aborting: rendererAborting });
+  if (decision.action === 'tray') {
     hideToTray(!(win && win.__trayTaught));
     if (win) win.__trayTaught = true;
     return true;
   }
-  if (pol === 'quit') return false;
-  // ask：每次都问，选完可以记住
+  if (decision.action === 'quit' && decision.reason !== 'running-no-background') {
+    // quit 策略：异步走保存握手；先拦截这次 close
+    gracefulQuit('close');
+    return true;
+  }
+  // ask（或 tray 但作战中且禁止后台运行 → 直接退出）：
   if (closeAsking) return true;
   closeAsking = true;
-  const running = runningRuns > 0;
+  const running = runningRuns;
+  const aborting = decision.reason === 'aborting';
+  if (decision.reason === 'running-no-background' && !aborting) {
+    // 收进托盘策略但关闭了后台运行，又有作战在跑：等同「完全退出」，先保存握手
+    closeAsking = false;
+    gracefulQuit('close');
+    return true;
+  }
   dialog.showMessageBox(win, {
-    type: 'question',
+    type: aborting ? 'warning' : 'question',
     title: 'PRTS Terminal',
-    message: running ? '还有 ' + runningRuns + ' 场作战在进行。' : '要退出 PRTS 吗？',
-    detail: running
-      ? '收进托盘会在后台继续跑，结束后用系统通知提醒你；直接退出会中止正在进行的作战。'
-      : '收进托盘的话窗口会隐藏，点托盘图标可以随时回来。',
+    message: aborting ? '有 ' + (running || 1) + ' 场作战正在中止或收尾。' : running ? '还有 ' + running + ' 场作战在进行。' : '要退出 PRTS 吗？',
+    detail: aborting
+      ? '现在退出可能让未完成的工具停在半截。建议先等待收尾完成，或选择收进托盘。'
+      : running
+        ? '收进托盘会在后台继续跑，结束后用系统通知提醒你；直接退出会中止正在进行的作战。'
+        : '收进托盘的话窗口会隐藏，点托盘图标可以随时回来。',
     buttons: ['收进托盘', '完全退出', '取消'],
     defaultId: 0,
     cancelId: 2,
@@ -221,7 +357,7 @@ function interceptClose() {
     closeAsking = false;
     if (r.response === 2) { showWin(); return; }
     const act = r.response === 0 ? 'tray' : 'quit';
-    if (r.checkboxChecked) {
+    if (r.checkboxChecked && !aborting) {
       try {
         store.setConfig({ closeAction: act });
         send('win:policy', { closeAction: act });
@@ -240,14 +376,17 @@ function interceptClose() {
 let warmWin = null;
 function warmAudio() {
   if (warmWin) return;
+  // 博士在设置里关掉了开机音效：不必为一个不会播放的声音提前拉起音频服务
+  try { if (store.getPublicConfig().bootSound === false) return; } catch { /* 读不到配置时保持原行为 */ }
   try {
     // 不要加 offscreen：离屏渲染的 shared texture 必须有人接 paint 事件并 release()，
     // 这个窗口只是用来拉起音频服务，没人收帧，Electron 就会刷
     // 「OSRSharedTextureNotReleased ... drain the underlying frame pool」。
     // 一个 show:false 的普通窗口本来就不画东西，开销一样可以忽略。
+    // 与主窗口一致启用沙箱：这个窗口不加载任何本地脚本，只是拉音频服务。
     warmWin = new BrowserWindow({
       width: 64, height: 64, show: false, frame: false, skipTaskbar: true, focusable: false,
-      webPreferences: { backgroundThrottling: false, sandbox: false }
+      webPreferences: { backgroundThrottling: false, sandbox: true, contextIsolation: true, nodeIntegration: false }
     });
     warmWin.webContents.setAudioMuted(true);
     warmWin.loadFile(path.join(__dirname, '..', 'renderer', 'audio-warm.html')).catch(() => {});
@@ -301,7 +440,7 @@ function createWindow() {
       if (updatePrompted || !win || win.isDestroyed()) return;
       try { if (store.getPublicConfig().autoUpdate === false) return; } catch { return; }
       const info = await updatecheck.check();
-      if (!info.ok || !info.hasUpdate || !win || win.isDestroyed()) return;
+      if (!info.ok || info.status !== 'update' || !info.hasUpdate || !win || win.isDestroyed()) return;
       updatePrompted = true;
       win.webContents.send('update:available', info);
     }, 5000);
@@ -329,7 +468,7 @@ function createWindow() {
   });
   win.webContents.on('before-input-event', (e, input) => {
     if (input.type === 'keyDown' && input.key === 'F12') win.webContents.toggleDevTools();
-    if (input.type === 'keyDown' && input.control && input.key.toLowerCase() === 'r' && input.shift) win.reload();
+    if (input.type === 'keyDown' && input.control && input.key.toLowerCase() === 'r' && input.shift) { e.preventDefault(); gracefulReload(); }
   });
   // 右键菜单：以前整个窗口没有 context-menu 处理，Electron 默认也不弹，
   // 于是正文里选中的文字、输入框里的复制粘贴、文件芯片的「打开所在文件夹」全都够不着。
@@ -374,24 +513,47 @@ ipcMain.handle('win:close', () => { if (win) win.close(); return true; });
 // 完全退出（界面上明确点了「退出」按钮 / 菜单时用），跳过拦截
 ipcMain.handle('app:quit', () => { quitForReal(); return true; });
 ipcMain.handle('app:hideToTray', () => { hideToTray(true); if (win) win.__trayTaught = true; return true; });
-// 渲染层上报「正在跑几条作战」，托盘标题和关闭时的提示都靠它
+// 渲染层上报「正在跑几条作战」：只作为下界，主进程用 agent.activeCount() 校正，
+// 即使渲染层重载丢状态或上报 0，也不会在主进程仍有活动 run 时显示待命。
+let rendererReportedAt = 0;
 ipcMain.handle('win:runs', (_e, n) => {
+  const v = Math.max(0, parseInt(n, 10) || 0);
   const before = runningRuns;
-  runningRuns = Math.max(0, parseInt(n, 10) || 0);
-  // 最后一场跑完就把节流恢复：窗口还藏在托盘里的话没必要继续全速转
-  if (before > 0 && runningRuns === 0 && win && !win.isDestroyed() && !win.isVisible()) {
+  if (v > 0) reportedRuns = v;
+  else {
+    // 渲染层报 0：只有距离上次上报超过一点时间或主进程也没有活动 run 才信任，
+    // 防止旧的上报把刚开始的 run 数字冲掉。主进程有活动 run 时以主进程为准。
+    let active = 0; try { active = agent.activeCount(); } catch { active = 0; }
+    if (active > 0) reportedRuns = Math.max(0, Math.min(reportedRuns, active));
+    else reportedRuns = 0;
+  }
+  rendererReportedAt = Date.now();
+  const next = refreshRuns();
+  if (before > 0 && next === 0 && win && !win.isDestroyed() && !win.isVisible()) {
     try { win.webContents.setBackgroundThrottling(true); } catch { /* ignore */ }
   }
-  refreshTray();
-  return runningRuns;
+  return next;
 });
+// 渲染层报告「是否正在中止/收尾任务」，关窗时用来给中止中任务提醒
+ipcMain.handle('win:aborting', (_e, v) => { rendererAborting = !!v; return rendererAborting; });
 ipcMain.handle('win:policy', () => ({ closeAction: closePolicy() }));
 // 作战在后台结束时闪烁任务栏图标，窗口获得焦点后自动停止
 ipcMain.handle('win:flash', () => { if (win && !win.isDestroyed() && !win.isFocused()) win.flashFrame(true); });
 
 // ---------- 设置 ----------
 ipcMain.handle('config:get', () => store.getPublicConfig());
-ipcMain.handle('config:set', (_e, patch) => store.setConfig(patch || {}));
+ipcMain.handle('config:set', (_e, patch) => {
+  try {
+    const config = store.setConfig(patch || {});
+    return { ok: true, config };
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e), config: store.getPublicConfig() };
+  }
+});
+ipcMain.handle('config:recover', () => {
+  try { return { ok: true, config: store.recoverConfig() }; }
+  catch (e) { return { ok: false, error: String((e && e.message) || e), config: store.getPublicConfig() }; }
+});
 // ---------- API 链路 ----------
 ipcMain.handle('providers:save', (_e, d) => {
   d = d || {};
@@ -462,10 +624,14 @@ ipcMain.handle('providers:removeModel', (_e, { id, model }) => {
   if (p) store.setProviderDetect(id, { models: p.models.filter((m) => m.id !== model) });
   return store.getPublicConfig();
 });
-ipcMain.handle('providers:test', async (_e, { id, model }) => {
+ipcMain.handle('providers:test', async (_e, { id, model } = {}) => {
   const p = store.providerWithSecret(id);
   if (!p || !p.apiKey) return { ok: false, status: 0, ms: 0, body: '未填写 API Key' };
-  return detect.testModel(p, model || 'claude-sonnet-4-5');
+  try {
+    return await detect.testModel(p, model || 'claude-sonnet-4-5');
+  } catch (e) {
+    return { ok: false, status: 0, ms: 0, error: String((e && e.message) || e), body: '' };
+  }
 });
 
 // ---------- 文件 / 目录 ----------
@@ -485,48 +651,47 @@ ipcMain.handle('dialog:pickFiles', async (_e, defaultPath) => {
   });
   return r.canceled ? [] : r.filePaths;
 });
-// 这些扩展名双击就是「执行」而不是「打开」。
-// 文件路径经常来自模型输出（工具结果里的文件卡片），不能让它变成点一下就运行任意程序。
-const RUNNABLE_EXT = new Set(['.exe', '.bat', '.cmd', '.com', '.scr', '.pif', '.ps1', '.psm1', '.vbs', '.vbe',
-  '.js', '.jse', '.wsf', '.wsh', '.msi', '.msp', '.msix', '.appx', '.lnk', '.url', '.reg', '.hta', '.cpl',
-  '.dll', '.ocx', '.sys', '.inf', '.jar', '.application', '.gadget', '.settingcontent-ms', '.search-ms', '.website']);
-// 渲染进程传来的路径一律先过这一关：只接受本机盘符开头的绝对路径。
-// UNC（\\server\share）会让系统主动去连远端、可能把 NTLM 凭据送出去；
-// basename 里带冒号的是 NTFS 备用数据流（a.png:evil.exe）。
-// 缩略图是消息里的图片自动加载的，不需要用户点，所以更要挡在这里。
-function safeLocalPath(p) {
-  const raw = String(p || '');
-  if (!raw || raw.length > 4096) return '';
-  if (/^[\\/]{2}/.test(raw)) return '';
-  if (!/^[a-z]:[\\/]/i.test(raw)) return '';
-  if (path.win32.basename(raw).includes(':')) return '';
-  return raw;
+const safeLocalPath = openpolicy.safeLocalPath;
+function statLocal(raw) {
+  try { const st = fs.statSync(raw); return { isDirectory: st.isDirectory() }; } catch { return null; }
 }
-// 消息里的附件芯片右键：三个动作都走 safeLocalPath，路径来自渲染进程也不能直接信
+function runOpenDecision(d) {
+  if (d.action === 'open') return shell.openPath(d.path);
+  if (d.action === 'reveal') { shell.showItemInFolder(d.path); return ''; }
+  return '';
+}
+// 消息里的附件芯片右键：菜单与单击打开共用 openpolicy 的决策（目录/普通文档打开，可执行只定位）
 ipcMain.handle('shell:fileMenu', (e, p) => {
-  const raw = safeLocalPath(p);
-  if (!raw) return false;
-  let isDir = false;
-  try { isDir = fs.statSync(raw).isDirectory(); } catch { /* 文件没了也照样给复制路径 */ }
+  const plan = openpolicy.fileMenuPlan(p, p ? statLocal(openpolicy.safeLocalPath(p)) : null);
+  if (!plan) return false;
   const w = BrowserWindow.fromWebContents(e.sender);
-  Menu.buildFromTemplate([
-    { label: isDir ? '打开文件夹' : '打开文件', enabled: fs.existsSync(raw), click: () => shell.openPath(raw) },
-    { label: '在文件夹中显示', enabled: fs.existsSync(raw), click: () => shell.showItemInFolder(raw) },
-    { type: 'separator' },
-    { label: '复制路径', click: () => clipboard.writeText(raw) }
-  ]).popup({ window: w || undefined });
+  const tpl = [];
+  for (const it of plan.items) {
+    if (it.type === 'separator') { tpl.push({ type: 'separator' }); continue; }
+    tpl.push({
+      label: it.label,
+      enabled: it.enabled,
+      click: () => {
+        if (it.action === 'copy') clipboard.writeText(plan.decision.path);
+        else {
+          const d = openpolicy.decideOpen(plan.decision.path, statLocal(plan.decision.path));
+          if (it.action === 'reveal') shell.showItemInFolder(d.path);
+          else if (d.action === 'open') shell.openPath(d.path);
+          else if (d.action === 'reveal') shell.showItemInFolder(d.path);
+        }
+      }
+    });
+  }
+  Menu.buildFromTemplate(tpl).popup({ window: w || undefined });
   return true;
 });
 ipcMain.handle('shell:openPath', async (_e, p) => {
-  const raw = safeLocalPath(p);
+  const raw = openpolicy.safeLocalPath(p);
   if (!raw) return '不支持的路径';
-  let st;
-  try { st = fs.statSync(raw); } catch { return 'not found'; }
-  if (st.isDirectory()) return shell.openPath(raw);
-  // Windows 会剥掉结尾的点和空格，`evil.exe.` 照样能启动，所以判断前先规范化
-  const base = path.win32.basename(raw).replace(/[. ]+$/, '').toLowerCase();
-  if (RUNNABLE_EXT.has(path.win32.extname(base))) { shell.showItemInFolder(raw); return ''; }
-  return shell.openPath(raw);
+  const d = openpolicy.decideOpen(raw, statLocal(raw));
+  if (d.action === 'missing') return 'not found';
+  if (d.action === 'invalid') return '不支持的路径';
+  return runOpenDecision(d);
 });
 // 粘贴的截图、从浏览器拖来的图片没有磁盘路径：先存到数据目录的 attachments 里，再当普通文件附加
 ipcMain.handle('fs:saveAttachment', async (_e, { name, bytes } = {}) => {
@@ -544,28 +709,129 @@ ipcMain.handle('fs:saveAttachment', async (_e, { name, bytes } = {}) => {
   return file;
 });
 // 图片缩略图（data URL），附件栏和消息里显示用。
-// nativeImage 的解码 / 缩放是同步的：大图会把主进程卡住几百毫秒，所以限体积 + 按「路径+时间+大小」缓存。
-const thumbCache = new Map();
-ipcMain.handle('fs:thumb', (_e, p) => {
+// nativeImage 的解码 / 缩放是同步的：大图会把主进程卡住几百毫秒。
+// 现在改为：异步限流（并发 2）+ 按「路径+mtime+大小」失效 + LRU 缓存受 500 条 / 24MB 双上限，
+// 优先用 Electron 的 createThumbnailFromPath（原生异步解码，不在主进程阻塞）；
+// 限制源文件 <= 24MB、解码像素 <= 80MP，避免超大图吃光内存。
+const THUMB_MAX_BYTES = 24 * 1024 * 1024;
+const THUMB_MAX_PIXELS = 80 * 1000 * 1000;
+const THUMB_CACHE_MAX_ITEMS = 500;
+const THUMB_CACHE_MAX_BYTES = 24 * 1024 * 1024;
+const THUMB_CONCURRENCY = 2;
+const thumbCache = new Map();     // key -> dataURL（Map 插入顺序做 LRU）
+const thumbInflight = new Map(); // key -> Promise
+const thumbQueue = [];
+let thumbActive = 0;
+
+function thumbBytes(v) { return typeof v === 'string' ? v.length * 2 : 0; }
+function thumbCacheGet(key) {
+  if (!thumbCache.has(key)) return undefined;
+  const v = thumbCache.get(key);
+  thumbCache.delete(key); thumbCache.set(key, v);   // 移到最新
+  return v;
+}
+function thumbCachePut(key, val) {
+  if (thumbCache.has(key)) thumbCache.delete(key);
+  thumbCache.set(key, val);
+  // 清掉同一路径的旧版本（mtime/大小变化后的过期项）
+  const base = key.split('|')[0] + '|';
+  for (const k of Array.from(thumbCache.keys())) {
+    if (k !== key && k.startsWith(base)) thumbCache.delete(k);
+  }
+  let total = 0;
+  for (const v of thumbCache.values()) total += thumbBytes(v);
+  while (thumbCache.size > THUMB_CACHE_MAX_ITEMS || total > THUMB_CACHE_MAX_BYTES) {
+    const first = thumbCache.keys().next().value;
+    if (first === undefined) break;
+    const v = thumbCache.get(first);
+    thumbCache.delete(first);
+    total -= thumbBytes(v);
+  }
+}
+function thumbPump() {
+  while (thumbActive < THUMB_CONCURRENCY && thumbQueue.length) {
+    const job = thumbQueue.shift();
+    thumbActive++;
+    Promise.resolve().then(job.fn).then((v) => job.resolve(v), () => job.resolve('')).finally(() => {
+      thumbActive--;
+      thumbPump();
+    });
+  }
+}
+function thumbEnqueue(fn) {
+  return new Promise((resolve) => { thumbQueue.push({ fn, resolve }); thumbPump(); });
+}
+async function computeThumb(file) {
+  // 先看 PNG/JPEG 头估一下像素规模（读前 64KB），过大不解码
+  let head = null;
+  try {
+    const fh = await fs.promises.open(file, 'r');
+    try { head = Buffer.alloc(65536); const r = await fh.read(head, 0, 65536, 0); head = head.subarray(0, r.bytesRead); }
+    finally { await fh.close(); }
+  } catch { head = null; }
+  if (head && head.length >= 24 && head[0] === 0x89 && head[1] === 0x50) {
+    // PNG IHDR: width/height at offset 16/20
+    const w = head.readUInt32BE(16), h = head.readUInt32BE(20);
+    if (w * h > THUMB_MAX_PIXELS) return '';
+  }
+  if (head && head.length >= 4 && head[0] === 0xFF && head[1] === 0xD8) {
+    // JPEG SOF 扫描取尺寸
+    let i = 2;
+    while (i + 9 < head.length) {
+      if (head[i] !== 0xFF) break;
+      const m = head[i + 1];
+      if (m >= 0xC0 && m <= 0xCF && m !== 0xC4 && m !== 0xC8 && m !== 0xCC) {
+        const h = head.readUInt16BE(i + 5), w = head.readUInt16BE(i + 7);
+        if (w * h > THUMB_MAX_PIXELS) return '';
+        break;
+      }
+      const len = head.readUInt16BE(i + 2);
+      if (len < 2) break;
+      i += 2 + len;
+    }
+  }
+  let img = null;
+  try {
+    if (typeof nativeImage.createThumbnailFromPath === 'function') {
+      img = await nativeImage.createThumbnailFromPath(file, { width: 160, height: 160 });
+    }
+  } catch { img = null; }
+  if (!img || img.isEmpty()) {
+    // 回退：常规解码（已在异步队列 + 并发限制里，同一时刻最多 2 张）
+    try {
+      await new Promise((r) => setImmediate(r));
+      const im = nativeImage.createFromPath(file);
+      img = im && !im.isEmpty() ? im : null;
+    } catch { img = null; }
+  }
+  if (!img || img.isEmpty()) return '';
+  const { width, height } = img.getSize();
+  if (!width || !height) return '';
+  const k = Math.min(1, 160 / Math.max(width, height));
+  return img.resize({ width: Math.max(1, Math.round(width * k)), height: Math.max(1, Math.round(height * k)), quality: 'good' }).toDataURL();
+}
+ipcMain.handle('fs:thumb', async (_e, p) => {
   try {
     const file = safeLocalPath(p);
     if (!file) return '';
-    const st = fs.statSync(file);
-    if (!st.isFile() || st.size > 24 * 1024 * 1024) return '';
+    const st = await fs.promises.stat(file);
+    if (!st.isFile() || st.size > THUMB_MAX_BYTES) return '';
     const key = file + '|' + st.mtimeMs + '|' + st.size;
-    if (thumbCache.has(key)) return thumbCache.get(key);
-    const img = nativeImage.createFromPath(file);
-    let out = '';
-    if (!img.isEmpty()) {
-      const { width, height } = img.getSize();
-      const k = Math.min(1, 160 / Math.max(width, height));
-      out = img.resize({ width: Math.max(1, Math.round(width * k)), height: Math.max(1, Math.round(height * k)), quality: 'good' }).toDataURL();
-    }
-    if (thumbCache.size > 500) thumbCache.clear();
-    thumbCache.set(key, out);
-    return out;
+    const hit = thumbCacheGet(key);
+    if (hit !== undefined) return hit;
+    if (thumbInflight.has(key)) return thumbInflight.get(key);
+    const pr = thumbEnqueue(() => computeThumb(file)).then((out) => {
+      if (out) thumbCachePut(key, out);
+      else { thumbCache.delete(key); }
+      thumbInflight.delete(key);
+      return out;
+    }).catch(() => { thumbInflight.delete(key); return ''; });
+    thumbInflight.set(key, pr);
+    return pr;
   } catch { return ''; }
 });
+// 渲染层可主动清缓存（如删除附件后）
+ipcMain.handle('fs:thumbClear', () => { thumbCache.clear(); return true; });
 ipcMain.handle('fs:dirsExist', (_e, list) => (Array.isArray(list) ? list.slice(0, 50) : []).map((p) => {
   try { return !!p && fs.statSync(p).isDirectory(); } catch { return false; }
 }));
@@ -577,21 +843,31 @@ ipcMain.handle('fs:dirsExist', (_e, list) => (Array.isArray(list) ? list.slice(0
 // 必须写全路径：PATH 里要是排着 Git 的 usr\bin（从 Git Bash 里启动时就会这样），
 // 「whoami」会命中 unix 版的 whoami.exe，它不认识 /groups，只会报错退出。
 let ELEVATED = null;
-function isElevated() {
-  if (ELEVATED !== null) return ELEVATED;
-  ELEVATED = false;
-  if (process.platform === 'win32') {
+let elevatedProbe = null;
+// 异步预热：不阻塞主进程初始化 / 首帧。结果回来前 app:info 返回 null（界面按「未知」处理）。
+function probeElevated() {
+  if (elevatedProbe) return elevatedProbe;
+  if (process.platform !== 'win32') { ELEVATED = false; elevatedProbe = Promise.resolve(false); return elevatedProbe; }
+  elevatedProbe = new Promise((resolve) => {
     const sysRoot = process.env.SystemRoot || process.env.windir || 'C:\\Windows';
-    for (const exe of [path.join(sysRoot, 'System32', 'whoami.exe'), 'whoami.exe']) {
+    const list = [path.join(sysRoot, 'System32', 'whoami.exe'), 'whoami.exe'];
+    let i = 0;
+    const next = () => {
+      if (i >= list.length) { ELEVATED = false; resolve(false); return; }
+      const exe = list[i++];
       try {
-        const out = execFileSync(exe, ['/groups'], { encoding: 'utf8', timeout: 4000, windowsHide: true });
-        ELEVATED = /S-1-16-12288/.test(out);
-        break;
-      } catch { /* 换下一个候选 */ }
-    }
-  }
-  return ELEVATED;
+        execFile(exe, ['/groups'], { encoding: 'utf8', timeout: 4000, windowsHide: true, maxBuffer: 256 * 1024 }, (err, out) => {
+          if (err) { next(); return; }
+          ELEVATED = /S-1-16-12288/.test(String(out || ''));
+          resolve(ELEVATED);
+        });
+      } catch { next(); }
+    };
+    next();
+  });
+  return elevatedProbe;
 }
+function isElevated() { if (ELEVATED === null) probeElevated(); return ELEVATED; }
 
 ipcMain.handle('app:info', () => ({
   version: app.getVersion(),
@@ -647,38 +923,102 @@ ipcMain.handle('zones:confirm', async (_e, opts) => {
 });
 
 // ---------- Agent ----------
-ipcMain.handle('agent:start', (_e, payload) => {
+const PERM_MODES = new Set(['default', 'acceptEdits', 'plan', 'bypassPermissions']);
+const EFFORTS = new Set(['auto', 'off', 'low', 'medium', 'high', 'xhigh', 'max']);
+function fromMainWindow(e) {
+  return !!(win && !win.isDestroyed() && e && e.sender && e.sender === win.webContents);
+}
+function badParam(msg) { return { ok: false, code: 'BAD_PARAM', error: msg }; }
+function validateStartPayload(p) {
+  if (!p || typeof p !== 'object' || Array.isArray(p)) return '请求格式无效';
+  if (typeof p.runId !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(p.runId)) return 'runId 无效';
+  if (typeof p.prompt !== 'string' || !p.prompt.length || p.prompt.length > 4 * 1024 * 1024) return '消息内容为空或过长';
+  if (p.uiSessionId !== undefined && (typeof p.uiSessionId !== 'string' || p.uiSessionId.length > 120)) return '会话标识无效';
+  if (typeof p.cwd !== 'string' || !p.cwd || p.cwd.length > 2048 || /[\u0000-\u001f]/.test(p.cwd)) return '部署区域无效';
+  if (p.resume !== undefined && p.resume !== null && (typeof p.resume !== 'string' || p.resume.length > 200)) return '恢复会话标识无效';
+  const pm = p.permissionMode === undefined ? 'default' : p.permissionMode;
+  if (typeof pm !== 'string' || !PERM_MODES.has(pm)) return '权限模式无效';
+  if (p.effort !== undefined && (typeof p.effort !== 'string' || !EFFORTS.has(p.effort))) return '推理强度无效';
+  if (p.model !== undefined && p.model !== null) {
+    if (typeof p.model !== 'object' || Array.isArray(p.model)) return '模型选择无效';
+    if (p.model.providerId !== undefined && (typeof p.model.providerId !== 'string' || p.model.providerId.length > 120)) return '模型链路无效';
+    if (p.model.model !== undefined && (typeof p.model.model !== 'string' || p.model.model.length > 200)) return '模型名无效';
+    if (p.model.endpoint !== undefined && (typeof p.model.endpoint !== 'string' || p.model.endpoint.length > 2048)) return '端点无效';
+  }
+  return '';
+}
+ipcMain.handle('agent:start', (e, rawPayload) => {
+  if (!fromMainWindow(e)) return { ok: false, code: 'FORBIDDEN', error: '非法请求来源' };
+  const err = validateStartPayload(rawPayload);
+  if (err) return badParam(err);
+  const payload = { ...rawPayload };
+  if (payload.permissionMode === undefined) payload.permissionMode = 'default';
+  if (payload.effort === undefined) payload.effort = 'auto';
   let sel;
   try {
-    sel = store.resolveRun(payload && payload.model);
-  } catch (e) {
-    return { ok: false, error: '读取终端设置失败：' + String((e && e.message) || e) };
+    sel = store.resolveRun(payload.model);
+  } catch (e2) {
+    return { ok: false, error: '读取终端设置失败：' + String((e2 && e2.message) || e2) };
   }
   if (!sel || sel.error || !sel.provider) {
     // 失效选择（链路已删 / 端点已变 / 无 Key）：不调 SDK、不发任何网络请求
     return { ok: false, code: (sel && sel.code) || 'ROUTE', error: (sel && sel.error) || '所选 API 链路不可用，请重新选择模型' };
   }
-  const runId = payload && payload.runId;
-  // 不 await：流式事件经 agent:event 推送。但必须兜住异常，
-  // 否则 start() 在最外层就抛错时渲染层的 run 永远等不到 done，发送按钮再也回不来。
-  agent.start((ev) => send('agent:event', ev), payload || {}, sel).catch((e) => {
-    send('agent:event', { runId, type: 'error', message: String((e && (e.stack || e.message)) || e) });
-    send('agent:event', { runId, type: 'done', failed: true });
+  const runId = payload.runId;
+  let sawTerminal = false;
+  const sendEv = (ev) => {
+    if (ev && (ev.type === 'done' || ev.type === 'error')) sawTerminal = ev.type === 'done' || sawTerminal;
+    send('agent:event', ev);
+    if (ev && (ev.type === 'done' || ev.type === 'sdk')) refreshRuns();
+  };
+  // 不 await：流式事件经 agent:event 推送。兜底只针对「一条事件都没发出去」的同步异常，
+  // 避免与 agent 自己发出的 error/done 重复。
+  agent.start(sendEv, payload, sel).catch((e3) => {
+    if (sawTerminal) return;
+    sendEv({ runId, type: 'error', message: String((e3 && (e3.stack || e3.message)) || e3) });
+    sendEv({ runId, type: 'done', failed: true });
   });
+  refreshRuns();
   return { ok: true, route: { providerId: sel.providerId, endpoint: sel.endpoint, model: sel.model || '' } };
 });
-ipcMain.handle('agent:stop', (_e, runId) => agent.stop(runId));
-ipcMain.handle('agent:reply', (_e, { runId, reqId, result }) => agent.reply(runId, reqId, result));
+ipcMain.handle('agent:stop', (e, runId) => {
+  if (!fromMainWindow(e)) return { ok: false, code: 'FORBIDDEN' };
+  if (typeof runId !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(runId)) return { ok: false, code: 'BAD_PARAM' };
+  const r = agent.stop(runId);
+  refreshRuns();
+  return r;
+});
+ipcMain.handle('agent:reply', (e, payload) => {
+  if (!fromMainWindow(e)) return { ok: false, code: 'FORBIDDEN' };
+  const { runId, reqId, result } = payload || {};
+  if (typeof runId !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(runId)) return { ok: false, code: 'BAD_PARAM' };
+  if (typeof reqId !== 'string' || !reqId || reqId.length > 120) return { ok: false, code: 'BAD_PARAM' };
+  if (!result || typeof result !== 'object' || Array.isArray(result)) return { ok: false, code: 'BAD_PARAM' };
+  return agent.reply(runId, reqId, result);
+});
+// 退出握手：渲染层提交完脏数据后回调
+ipcMain.handle('app:quit-ready', (e, result) => {
+  if (!fromMainWindow(e)) return false;
+  if (!quitWaiter) return false;
+  quitWaiter(result && typeof result === 'object' ? result : { ok: false, error: '退出结果无效' });
+  return true;
+});
 
 app.whenReady().then(() => {
   if (!IS_PRIMARY) return;
+  probeElevated();          // 异步预热管理员检测，不阻塞窗口创建
   createWindow();
   // 托盘图标开机就建好。以前只在第一次「收进托盘」时才 ensureTray()，于是窗口一直开着的时候
   // 通知区域里根本没有 PRTS —— 博士要找那个小标志，得先关一次窗口它才出现，看起来就像丢了。
   ensureTray();
 });
 // 退出流程本身也会触发窗口 close：不置位的话「收进托盘」策略会把 app.quit() 拦死
-app.on('before-quit', () => { reallyQuitting = true; });
+app.on('before-quit', (e) => {
+  if (reallyQuitting) return;
+  // 还没走保存握手：拦下这次 quit，交给 gracefulQuit
+  e.preventDefault();
+  gracefulQuit('before-quit');
+});
 // 窗口全关掉时这条路以前直接 quit，绕过了 stopAll：作战进行中留下 claude 子进程
 app.on('window-all-closed', () => { try { agent.stopAll(); } catch { /* ignore */ } app.quit(); });
 app.on('will-quit', () => { if (tray) { try { tray.destroy(); } catch { /* ignore */ } tray = null; } });

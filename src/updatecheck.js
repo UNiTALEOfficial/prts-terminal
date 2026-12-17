@@ -8,13 +8,14 @@ const API = `https://api.github.com/repos/${OWNER}/${REPO}/releases/latest`;
 const CACHE_MS = 5 * 60 * 1000;
 
 function parseVer(v) {
-  const m = String(v || '').trim().replace(/^v/i, '').match(/^(\d+)\.(\d+)\.(\d+)/);
+  const m = String(v || '').trim().replace(/^v/i, '').match(/^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/);
   return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
 }
+// 无法解析时返回 null（而不是 0 假装相等）
 function cmpVer(a, b) {
   const x = parseVer(a);
   const y = parseVer(b);
-  if (!x || !y) return 0;
+  if (!x || !y) return null;
   for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1;
   return 0;
 }
@@ -28,6 +29,7 @@ function friendly(e) {
 }
 
 let cache = null;
+function _clearCache() { cache = null; }
 
 async function fetchLatest(timeoutMs = 9000) {
   if (cache && Date.now() - cache.at < CACHE_MS) return cache.data;
@@ -40,14 +42,17 @@ async function fetchLatest(timeoutMs = 9000) {
       cache: 'no-store'
     });
     if (!res.ok) throw new Error('GitHub 返回 HTTP ' + res.status);
-    const j = await res.json();
+    let j;
+    try { j = await res.json(); } catch { const e = new Error('发布信息不是有效的 JSON'); e.code = 'BAD_META'; throw e; }
+    const tag = String((j && j.tag_name) || '').replace(/^v/i, '');
+    if (!parseVer(tag)) { const e = new Error('发布信息缺少可识别的版本号'); e.code = 'BAD_META'; throw e; }
     const data = {
-      latest: String(j.tag_name || '').replace(/^v/i, ''),
-      name: j.name || '',
-      notes: j.body || '',
-      url: j.html_url || `https://github.com/${OWNER}/${REPO}/releases/latest`,
+      latest: tag,
+      name: String(j.name || ''),
+      notes: String(j.body || ''),
+      url: String(j.html_url || `https://github.com/${OWNER}/${REPO}/releases/latest`),
       page: `https://github.com/${OWNER}/${REPO}/releases`,
-      assets: (j.assets || []).map((a) => ({ name: a.name, url: a.browser_download_url }))
+      assets: (Array.isArray(j.assets) ? j.assets : []).filter((a) => a && typeof a === 'object').map((a) => ({ name: String(a.name || ''), url: String(a.browser_download_url || '') }))
     };
     cache = { at: Date.now(), data };
     return data;
@@ -56,33 +61,44 @@ async function fetchLatest(timeoutMs = 9000) {
   }
 }
 
-/** 返回 { ok, current, latest, hasUpdate, url, notes, ... }；断网时 ok:false，不抛错。 */
+/** 返回 { ok, status: 'update'|'latest'|'network'|'metadata'|'uncomparable', current, latest, hasUpdate, ... }；不抛错。 */
 async function check() {
   const current = app.getVersion();
+  let d;
   try {
-    const d = await fetchLatest();
-    const zip = d.assets.find((a) => /^prts-update-.*\.zip$/i.test(a.name));
-    return {
-      ok: true,
-      current,
-      latest: d.latest,
-      hasUpdate: cmpVer(d.latest, current) > 0,
-      title: d.name,
-      url: d.url,
-      notes: d.notes,
-      zipUrl: zip ? zip.url : ''
-    };
+    d = await fetchLatest();
   } catch (e) {
-    return { ok: false, current, error: friendly(e) };
+    const meta = e && e.code === 'BAD_META';
+    return { ok: false, status: meta ? 'metadata' : 'network', current, hasUpdate: false, error: friendly(e) };
   }
+  const cmp = cmpVer(d.latest, current);
+  if (cmp === null) {
+    return { ok: true, status: 'uncomparable', current, latest: d.latest, hasUpdate: false, title: d.name, url: d.url, notes: d.notes, error: '无法比较当前版本与最新版本' };
+  }
+  const zip = d.assets.find((a) => /^prts-update-.*\.zip$/i.test(a.name));
+  return {
+    ok: true,
+    status: cmp > 0 ? 'update' : 'latest',
+    current,
+    latest: d.latest,
+    hasUpdate: cmp > 0,
+    title: d.name,
+    url: d.url,
+    notes: d.notes,
+    zipUrl: zip ? zip.url : ''
+  };
 }
 
 /** 只放行本仓库的 GitHub 链接，避免把任意 URL 交给系统浏览器。 */
-function openPage(url) {
+async function openPage(url) {
   const u = String(url || '');
   if (!new RegExp(`^https://github\\.com/${OWNER}/${REPO}(/|$)`).test(u)) return { ok: false, error: '链接不在 PRTS 仓库范围内' };
-  shell.openExternal(u);
-  return { ok: true };
+  try {
+    await shell.openExternal(u);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: '无法打开浏览器：' + String((e && e.message) || e) };
+  }
 }
 
-module.exports = { check, openPage, cmpVer };
+module.exports = { check, openPage, cmpVer, parseVer, fetchLatest, _clearCache };
