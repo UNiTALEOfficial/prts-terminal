@@ -86,6 +86,10 @@
   <i class="tb-bar" aria-hidden="true"></i>
   <i class="tb-hazard" aria-hidden="true"></i>
   <span class="tb-tele" aria-hidden="true"><b>SYS</b><u>04</u><s>/</s><b>CORE</b><u>88</u><s>/</s><b>0x</b><u>7F3A</u></span>
+  <div class="tb-side-btns" role="group" aria-label="侧栏开关">
+    <button type="button" id="sideLeftBtn" class="tb-side-btn" aria-pressed="false" title="折叠作战记录栏"><svg viewBox="0 0 14 14" aria-hidden="true"><rect x="1.5" y="2" width="11" height="10"/><path d="M5 2v10"/></svg></button>
+    <button type="button" id="sideRightBtn" class="tb-side-btn" aria-pressed="false" title="折叠状态栏"><svg viewBox="0 0 14 14" aria-hidden="true"><rect x="1.5" y="2" width="11" height="10"/><path d="M9 2v10"/></svg></button>
+  </div>
   <div class="tb-win">
     <button id="winMin" title="最小化" aria-label="最小化"><svg viewBox="0 0 10 10"><path d="M1 5h8"/></svg></button>
     <button id="winMax" title="最大化" aria-label="最大化"><svg viewBox="0 0 10 10"><rect x="1.5" y="1.5" width="7" height="7"/></svg></button>
@@ -156,21 +160,22 @@
     <i class="v-angle bl" aria-hidden="true"></i>
     <i class="v-angle br" aria-hidden="true"></i>
     <i class="v-rule" aria-hidden="true"></i>
-    <button class="v-cursor" id="vCursor" type="button" title="点击跳到记录末尾（Shift+点击回到顶部）"><i aria-hidden="true"></i></button>
+    <button class="v-cursor" id="vCursor" type="button" aria-label="阅读位置：点击回到底部，Shift+点击回到顶部" title="点击跳到记录末尾（Shift+点击回到顶部）"><i aria-hidden="true"></i></button>
     <b class="v-mark" aria-hidden="true">04<small>RHODES / SECTOR</small></b>
     <div class="stage-head">
       <div class="op-code" id="opCode">OP-NEW</div>
       <div class="op-title" id="opTitle">未命名作战</div>
       <div class="op-state" id="opState"><i></i><span>待命</span></div>
+      <button type="button" id="hudToggle" class="hud-toggle" aria-controls="hudPanel" aria-expanded="false" title="打开状态面板">状态<span id="hudBadge" class="hud-badge" hidden>0</span></button>
       <div class="sh-meta" aria-hidden="true"><span id="shHex">0x0000</span><i class="sh-bars"><u></u><u></u><u></u><u></u><u></u></i></div>
       <div class="sh-tele" aria-hidden="true">
         <span class="sh-t"><b>SEC</b><i>04</i></span>
         <span class="sh-t"><b>NODE</b><i>07</i></span>
         <span class="sh-t"><b>RX</b><i id="shRx">0.0</i></span>
-        <span class="sh-t"><b>FRAME</b><i id="shFrame">8F2A</i></span>
+        <span class="sh-t"><b>FRAME</b><i id="shFrame">—</i></span>
         <span class="sh-t sh-read"><b>READ</b><i id="vRead">END</i></span>
         <span class="sh-t sh-cur"><b>CUR</b><i id="shCur">----·----</i></span>
-        <span class="sh-load" id="shLoadBox" title="点击切换：负载 / 温度 / 延迟"><b id="shLoadLabel">LOAD</b><i id="shLoadNum">06</i><span id="shLoad"><u></u><u></u><u></u><u></u><u></u><u></u><u></u><u></u></span></span>
+        <span class="sh-load" id="shLoadBox" role="button" tabindex="0" aria-label="性能读数：切换网络等待 / 工具执行 / 排队绘制 / 本地保存" title="点击或按键切换：网络等待 / 工具执行 / 排队绘制 / 本地保存"><b id="shLoadLabel">网络</b><i id="shLoadNum">—</i><span id="shLoad"><u></u><u></u><u></u><u></u><u></u><u></u><u></u><u></u></span></span>
       </div>
     </div>
 
@@ -201,6 +206,15 @@
       <div class="empty-chips" id="chips"></div>
     </div>
 
+    <div id="loadError" class="load-error" role="alert" aria-live="assertive" hidden>
+      <b id="loadErrorTitle">作战记录读取失败</b>
+      <p id="loadErrorText">原文件未被修改，PRTS 不会用空内容覆盖它。请检查文件是否被占用或损坏，然后重试。</p>
+      <div class="load-error-actions">
+        <button type="button" id="loadRetry">重试读取</button>
+        <button type="button" id="loadDismiss">关闭</button>
+      </div>
+    </div>
+
     <i class="deck-cap l" aria-hidden="true">CMD LINK · 0x04 · READY</i>
     <i class="deck-cap r" aria-hidden="true">TX 0.0 KB/S · UTF-8 · E2E</i>
 
@@ -212,6 +226,15 @@
       <div class="cmp-head">
         <span class="cmp-label"><b>指令输入</b><small>Command input</small></span>
         <span class="cmp-hint">Enter 执行　Shift+Enter 换行　可拖入文件 / Ctrl+V 粘贴截图</span>
+        <span class="cmp-head-r">
+          <span id="runPhase" class="run-phase" role="status" hidden></span>
+          <span id="saveState" class="save-state" hidden>
+            <span class="ss-text"></span>
+            <button type="button" class="ss-retry" hidden>重试</button>
+            <button type="button" class="ss-reason" hidden>查看原因</button>
+          </span>
+          <button type="button" id="cmpExpand" class="cmp-expand" aria-expanded="false" title="展开编辑（Esc 收起）">展开</button>
+        </span>
       </div>
       <div id="attach" class="attach"></div>
       <textarea id="input" rows="1" placeholder="向 PRTS 下达指令……" spellcheck="false"></textarea>
@@ -274,14 +297,17 @@
             </div>
           </div>
         </div>
-        <button type="button" id="stopBtn" class="btn-abort" hidden><span><b>中止</b><small>Abort</small></span></button>
-        <button type="submit" id="sendBtn" class="btn-exec"><span><b>执行</b><small>Execute</small></span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 1.5L9 6l-6 4.5z"/></svg></button>
+        <span class="send-swap" id="sendSwap">
+          <button type="button" id="stopBtn" class="btn-abort" hidden><span><b>中止</b><small>Abort</small></span></button>
+          <button type="submit" id="sendBtn" class="btn-exec"><span><b>执行</b><small>Execute</small></span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 1.5L9 6l-6 4.5z"/></svg></button>
+        </span>
       </div>
     </form>
   </main>
 
   <!-- ========== 右栏：HUD ========== -->
-  <aside class="hud">
+  <aside class="hud" id="hudPanel" aria-label="状态面板">
+    <button type="button" id="hudClose" class="hud-close" title="关闭状态面板" aria-label="关闭状态面板">×</button>
     <section class="hud-card operator">
       <i class="card-no" aria-hidden="true"></i>
       <div class="sec-h"><b>当前干员</b><small>Operator</small></div>
@@ -395,6 +421,7 @@
     <div class="hud-foot" aria-hidden="true"><span>END OF PANEL</span><i></i><span>SYS.04</span></div>
     <i class="deck-rail hud-r" aria-hidden="true"></i>
   </aside>
+  <div id="hudBackdrop" class="hud-backdrop" hidden></div>
 </div>
 
 <!-- ========== 舰体底带 ========== -->
@@ -408,7 +435,6 @@
   <span class="vf-load"><b>PWR</b><i id="vfLoad"><u></u><u></u><u></u><u></u><u></u><u></u></i></span>
   <span class="vf-grow"></span>
   <span class="vf-tag">PRTS · TERMINAL SERVICE</span>
-  <span class="vf-save" id="saveState" hidden></span>
   <span class="vf-clock" id="vfClock">--:--:--</span>
   <span class="vf-ver">v4.2.14</span>
 </footer>
@@ -554,6 +580,12 @@
         <legend>人格与外观</legend>
         <label>附加系统提示词<textarea name="systemAppend" rows="4"></textarea></label>
         <div class="row-btns"><button type="button" id="resetPrompt" class="btn-ghost sm">恢复默认提示词</button></div>
+        <label>阅读字号
+          <select name="reading">
+            <option value="standard">标准：正文 14px · 代码 13px</option>
+            <option value="comfortable">舒适：正文 15.5px · 代码 13.5px，行距更宽</option>
+          </select>
+        </label>
         <label>界面主题
           <select name="theme">
             <option value="light">浅色：游戏内灰白面板</option>
@@ -623,6 +655,7 @@
 <script src="hud.js"></script>
 <script src="boot.js"></script>
 <script src="persist.js"></script>
+<script src="sdk-stream.js"></script>
 <script src="engine.js"></script>
 <script src="snapshot.js"></script>
 <script src="glass.js"></script>

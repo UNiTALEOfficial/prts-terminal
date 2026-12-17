@@ -195,6 +195,7 @@
     zones: {
       onHealed() {},
       onSuggested() {},
+      background: async () => ({ done: true, count: 0 }),
       suggest: async () => [],
       confirm: async () => ({ ok: false, error: '演示模式不支持目录迁移', applied: [], skipped: [] })
     },

@@ -3,6 +3,7 @@
   'use strict';
   const api = window.prts;
   const MD = window.PRTSMarkdown;
+  const STREAM = window.PRTSSdkStream;
   const esc = MD.escape;
   const $ = (id) => document.getElementById(id);
 
@@ -72,10 +73,33 @@
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const trunc = (s, n) => (s && s.length > n ? s.slice(0, n) + '\n…（已截断 ' + (s.length - n) + ' 字符）' : s || '');
   const baseName = (p) => String(p || '').split(/[\\/]/).filter(Boolean).pop() || p;
+  const midEllipsis = (str, max) => {
+    const t = String(str == null ? '' : str);
+    if (t.length <= max) return t;
+    const head = Math.ceil((max - 1) / 2), tail = Math.floor((max - 1) / 2);
+    return t.slice(0, head) + '…' + t.slice(-tail);
+  };
 
   const FX = window.PRTSFX;
-  // 主题与动效：背景特效引擎一律关闭，只保留 CSS 里贴近游戏的少量动效
+  // 4.2.30 实测遥测：只记时长/数量/匿名读数，不记正文/路径/密钥/工具输入
+  const tele = { networkWait: null, toolRun: null, queueMs: null, save: null, frameMs: null, runs: 0, sendAt: 0, firstChunk: false, toolStart: 0 };
+  try { window.__PRTSTele = tele; } catch (_) {}
+  // 布局耗时只留最近一次，供性能面板采样
+  try { window.__PRTSLayoutPerf = window.__PRTSLayoutPerf || { last: null, lastAt: 0 }; } catch (_) {}
+  function markLayout(ms) { try { const lp = window.__PRTSLayoutPerf; if (lp) { lp.last = +ms.toFixed(2); lp.lastAt = Date.now(); } } catch (_) {} }
+  // 共享指针帧：全窗口每帧只排一次，engine / 柔光 / 准星合并到同一帧
+  const ptrFrame = (() => {
+    let raf = 0; let q = [];
+    const flush = () => { raf = 0; const list = q; q = []; for (let i = 0; i < list.length; i++) { try { list[i](); } catch (_) {} } };
+    const push = (fn) => { if (!fn) return; if (q.indexOf(fn) < 0) q.push(fn); if (!raf) raf = requestAnimationFrame(flush); };
+    return { push };
+  })();
+  try { window.__prtsPtrFrame = ptrFrame; } catch (_) {}
+  function applyReading() {
+    document.body.dataset.reading = state.config && state.config.reading === 'comfortable' ? 'comfortable' : 'standard';
+  }
   function applyFx() {
+    applyReading();
     FX.setLevel('off');
     const b = document.body;
     b.classList.add('ark-ui');
@@ -97,23 +121,32 @@
     }
   }
 
-  // 光标柔光：移动时跟着走，停下 0.9 秒淡出。
-  // 每帧只写一次 transform，用 rAF 合并高频 mousemove；
-  // 显示与否交给 CSS（body[data-glass="fluid"][data-fx="full"]），这里不管档位。
+  // 光标柔光：仅当前材质与档位真的显示它时才写样式；与 engine 共用指针帧。
+  function holoCursorWanted() {
+    const b = document.body;
+    if (b.dataset.fx !== 'full' || b.classList.contains('fx-lite')) return false;
+    if (b.dataset.glass !== 'fluid' && b.dataset.glass !== 'liquid') return false;
+    try { if (matchMedia('(prefers-reduced-motion: reduce)').matches) return false; } catch (_) {}
+    return true;
+  }
   function initHoloCursor() {
     const cur = $('holoCursor');
     if (!cur) return;
-    let raf = 0, x = 0, y = 0, idle = 0;
-    addEventListener('mousemove', (e) => {
-      x = e.clientX; y = e.clientY;
+    let x = 0, y = 0, lastX = -1, lastY = -1, idle = 0;
+    const apply = () => {
+      if (!holoCursorWanted()) { if (cur.classList.contains('on')) cur.classList.remove('on'); return; }
+      if (x !== lastX || y !== lastY) {
+        cur.style.transform = 'translate3d(' + x + 'px,' + y + 'px,0)';
+        lastX = x; lastY = y;
+      }
       cur.classList.add('on');
+    };
+    addEventListener('mousemove', (e) => {
+      if (!holoCursorWanted()) { if (cur.classList.contains('on')) cur.classList.remove('on'); return; }
+      x = e.clientX; y = e.clientY;
+      ptrFrame.push(apply);
       clearTimeout(idle);
       idle = setTimeout(() => cur.classList.remove('on'), 900);
-      if (raf) return;
-      raf = requestAnimationFrame(() => {
-        raf = 0;
-        cur.style.transform = 'translate3d(' + x + 'px,' + y + 'px,0)';
-      });
     }, { passive: true });
     addEventListener('mouseleave', () => cur.classList.remove('on'));
   }
@@ -137,12 +170,117 @@
     clearTimeout(toast._t);
     toast._t = setTimeout(() => (t.hidden = true), ms);
   }
+  // A2：系统日志先收进有上限的内存队列；面板展开且窗口可见时每帧至多提交一次 DOM。
+  // 计数口径 = 接收到的日志块数（与旧版 state.logLines 一致，不按换行拆分）。
+  // 显示端把日志分成约 4000 字一块的 block span，套 content-visibility:auto：
+  // 视口外的旧日志不参与排版，追加一批只重排最后一块，避免每次改整段 6 万字符 textContent。
+  const LOG_LIMIT = 60000, LOG_KEEP = 40000, LOG_CHUNK = 1200;
+  let logText = '';
+  let logPending = '';
+  let logRaf = 0, logTimer = 0;
+  let logTruncated = false;
+  const logChunks = [];    // { el, len }，与 logText 一一对应
+  function logPanelVisible() { const pre = $('sysLog'); return !!pre && !pre.hidden; }
   function sysLog(text) {
+    const chunk = String(text == null ? '' : text);
+    logPending += chunk.endsWith('\n') ? chunk : chunk + '\n';
+    // 面板没展开 / 窗口隐藏时不能无限堆积
+    if (logPending.length > LOG_LIMIT) {
+      logPending = logPending.slice(-LOG_KEEP);
+      logTruncated = true;
+    }
+    state.logLines++;
+    const lc = $('logCount');
+    if (lc) { const n = String(state.logLines); if (lc.textContent !== n) lc.textContent = n; }
+    scheduleLog();
+  }
+  function scheduleLog() {
+    if (logRaf || logTimer) return;
+    if (!logPanelVisible()) return;
+    if (document.hidden || document.visibilityState === 'hidden') return; // 恢复可见时由 visibilitychange 补画
+    if (typeof requestAnimationFrame === 'function') {
+      logRaf = requestAnimationFrame(() => { logRaf = 0; flushLog(); });
+    } else {
+      logTimer = setTimeout(() => { logTimer = 0; flushLog(); }, 16);
+    }
+  }
+  function addLogTruncMarker(pre) {
+    if (pre.querySelector('.log-trunc')) return;
+    const m = document.createElement('span');
+    m.className = 'log-trunc';
+    m.textContent = '…（较早日志已截断，仅保留最近内容）…\n';
+    pre.insertBefore(m, pre.firstChild);
+  }
+  function appendLogText(pre, text) {
+    let rest = text;
+    if (!rest) return;
+    // 小块并进最后一块（最多 4000 字），避免每帧产生一个节点
+    if (logChunks.length) {
+      const last = logChunks[logChunks.length - 1];
+      const room = LOG_CHUNK - last.len;
+      if (room > 0) {
+        const take = Math.min(room, rest.length);
+        last.el.textContent += rest.slice(0, take);
+        last.len += take;
+        rest = rest.slice(take);
+        if (!rest) return;
+      }
+    }
+    while (rest.length) {
+      let take = Math.min(LOG_CHUNK, rest.length);
+      if (take < rest.length) {
+        const nl = rest.lastIndexOf('\n', take - 1);
+        if (nl > 0) take = nl + 1;
+      }
+      const piece = rest.slice(0, take);
+      const el = document.createElement('span');
+      el.className = 'log-chunk';
+      el.textContent = piece;
+      pre.appendChild(el);
+      logChunks.push({ el, len: piece.length });
+      rest = rest.slice(take);
+    }
+  }
+  function trimLogChunks(pre, count) {
+    let cut = count;
+    while (cut > 0 && logChunks.length) {
+      const c = logChunks[0];
+      if (c.len <= cut) {
+        cut -= c.len;
+        c.el.remove();
+        logChunks.shift();
+      } else {
+        c.el.textContent = c.el.textContent.slice(cut);
+        c.len -= cut;
+        cut = 0;
+      }
+    }
+  }
+  function flushLog() {
+    if (logRaf) { cancelAnimationFrame(logRaf); logRaf = 0; }
+    if (logTimer) { clearTimeout(logTimer); logTimer = 0; }
+    if (!logPending) return;
     const pre = $('sysLog');
-    pre.textContent += text.endsWith('\n') ? text : text + '\n';
-    if (pre.textContent.length > 60000) pre.textContent = pre.textContent.slice(-40000);
-    pre.scrollTop = pre.scrollHeight;
-    $('logCount').textContent = ++state.logLines;
+    if (!pre || pre.hidden) return;       // 面板未展开：留在内存，展开时一次补画
+    // 先读是否贴底，再批量写入；只在原本贴底时跟随，用户回看或选中时不抢位置
+    const follow = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40;
+    const fresh = logPending;
+    logPending = '';
+    const combined = logText + fresh;
+    const cut = combined.length > LOG_LIMIT ? combined.length - LOG_KEEP : 0;
+    if (cut) logTruncated = true;
+    logText = cut ? combined.slice(-LOG_KEEP) : combined;
+    if (!logChunks.length) {
+      // 第一次补画（或面板隐藏了很久）：把保留内容分块一次挂进去
+      if (pre.firstChild) while (pre.firstChild) pre.removeChild(pre.firstChild);
+      if (logTruncated) addLogTruncMarker(pre);
+      appendLogText(pre, logText);
+    } else {
+      if (logTruncated) addLogTruncMarker(pre);
+      appendLogText(pre, fresh);
+      if (cut) trimLogChunks(pre, cut);
+    }
+    if (follow && pre.scrollTop !== pre.scrollHeight) pre.scrollTop = pre.scrollHeight;
   }
 
   function newCode() {
@@ -328,8 +466,24 @@
     }
     return out;
   }
+  // B2：普通工具的参数碎片/结果不触发全历史扫描；只有子干员相关变化才递增修订号并刷新右栏。
+  const unitRev = new Map();
+  const unitRowsCache = new Map();
+  const unitChild = new WeakSet();     // Task/Agent 的子调用
+  function collectUnitsCached(s) {
+    if (!s) return [];
+    const v = unitRev.get(s.id) || 0;
+    const live = state.runBySession.has(s.id);
+    const c = unitRowsCache.get(s.id);
+    if (c && c.v === v && c.live === live) return c.rows;
+    const rows = collectUnits(s);
+    unitRowsCache.set(s.id, { v, live, rows });
+    return rows;
+  }
   function refreshUnits(s) {
-    if (s && s.id === state.activeId && window.PRTSHud && window.PRTSHud.syncUnits) {
+    if (!s || !s.id) return;
+    unitRev.set(s.id, (unitRev.get(s.id) || 0) + 1);
+    if (s.id === state.activeId && window.PRTSHud && window.PRTSHud.syncUnits) {
       try { window.PRTSHud.syncUnits(); } catch { /* 面板还没起来 */ }
     }
   }
@@ -371,13 +525,101 @@
   }
 
   // ---------------- 渲染：消息 ----------------
+  // B1：流式正文的稳定前缀切分。只在代码围栏外、段落/表格/标题/围栏等完整块之后的
+  // 空行处分段（列表、引用、缩进续行不切），切出来的前缀用完整 MD.render 一次画好，
+  // 每次流式更新只重画变化尾部，结束时再由 finishAI 全量校正一次。
+  function safeMdSplit(text) {
+    const lines = String(text || '').split('\n');
+    let inFence = '', pos = 0, best = 0;
+    const isList = (l) => /^\s*([-*+]|\d+[.)])\s+/.test(l);
+    const isQuote = (l) => /^\s*>/.test(l);
+    for (let i = 0; i < lines.length - 1; i++) {
+      const line = lines[i];
+      pos += line.length + 1;                    // 到下一行开头
+      const fence = line.match(/^\s*(`{3,}|~{3,})/);
+      if (fence) {
+        const mark = fence[1];
+        if (!inFence) inFence = mark;
+        else if (line.trim().startsWith(inFence)) inFence = '';
+        continue;
+      }
+      if (inFence) continue;
+      if (line.trim() !== '' || i === 0) continue;
+      let j = i + 1;
+      while (j < lines.length && lines[j].trim() === '') j++;
+      if (j >= lines.length) continue;           // 只有尾部空行，留给尾巴
+      let k = i - 1;
+      while (k >= 0 && lines[k].trim() === '') k--;
+      if (k < 0) continue;
+      const prev = lines[k], next = lines[j];
+      if (isList(prev) || isList(next) || isQuote(prev) || isQuote(next)) continue;
+      if (/^\s+/.test(next)) continue;
+      best = pos;
+    }
+    return best;
+  }
+  function tailInto(d, html) {
+    const tmp = document.createElement('div');
+    tmp.innerHTML = html;
+    const nodes = [];
+    while (tmp.firstChild) { const n = tmp.firstChild; d.appendChild(n); nodes.push(n); }
+    return nodes;
+  }
+  function setupLiveText(d, text) {
+    const cut = safeMdSplit(text);
+    if (cut > 0) {
+      const tmp = document.createElement('div');
+      tmp.innerHTML = MD.render(text.slice(0, cut));
+      while (tmp.firstChild) d.appendChild(tmp.firstChild);
+    }
+    const tailNodes = tailInto(d, MD.render(text.slice(cut)));
+    d._txt = { text, cut, tailNodes, tailText: text.slice(cut) };
+  }
+  function updateLiveText(d, text, cursor) {
+    const st = d._txt;
+    if (!st) { d.innerHTML = MD.render(text); d.classList.toggle('cursor', !!cursor); return; }
+    if (!text.startsWith(st.text)) {
+      // 流式覆盖/修订成不同前缀：退回完整重画，再继续增量
+      d.innerHTML = '';
+      d._txt = null;
+      setupLiveText(d, text);
+      d.classList.toggle('cursor', !!cursor);
+      return;
+    }
+    const cut = safeMdSplit(text);
+    if (cut > st.cut) {
+      const tmp = document.createElement('div');
+      tmp.innerHTML = MD.render(text.slice(st.cut, cut));
+      const anchor = st.tailNodes[0] || null;
+      while (tmp.firstChild) d.insertBefore(tmp.firstChild, anchor);
+      st.cut = cut;
+    }
+    const tailText = text.slice(st.cut);
+    if (tailText !== st.tailText) {
+      for (const n of st.tailNodes) if (n.parentNode === d) d.removeChild(n);
+      st.tailNodes = tailInto(d, MD.render(tailText));
+      st.tailText = tailText;
+    }
+    st.text = text;
+    if (d.classList.contains('cursor') !== !!cursor) d.classList.toggle('cursor', !!cursor);
+  }
+  function finalizeLiveTexts(el) {
+    el.querySelectorAll('.md').forEach((d) => {
+      d.classList.remove('cursor');
+      if (!d._txt) return;
+      const text = d._txt.text;
+      d._txt = null;
+      d.innerHTML = MD.render(text);
+    });
+  }
   // 一个内容块画成什么节点；renderItem 和流式增量更新共用。
-  function renderBlock(b, last) {
+  function renderBlock(b, last, live) {
     if (b.type === 'text') {
       if (!b.text) return null;
       const d = document.createElement('div');
       d.className = 'md' + (last ? ' cursor' : '');
-      d.innerHTML = MD.render(b.text);
+      if (live) setupLiveText(d, b.text);
+      else d.innerHTML = MD.render(b.text);
       return d;
     }
     if (b.type === 'thinking') {
@@ -424,23 +666,67 @@
     const body = el.querySelector('.body');
     const blocks = item.blocks || [];
     const prev = el._blk || [];
+    let lastTextIdx = -1;
+    blocks.forEach((b, i) => { if (b.type === 'text' || b.type === 'thinking') lastTextIdx = i; });
+    // B1：块数不变时逐块比对指纹，只重建真正变化的那一块（工具状态变化不再连带重建后续所有块）。
+    if (blocks.length === prev.length && !el._ph && prev.length) {
+      body.querySelectorAll('.md.cursor').forEach((n) => n.classList.remove('cursor'));
+      for (let i = 0; i < blocks.length; i++) {
+        const b = blocks[i], p = prev[i];
+        const sig = blockSig(b);
+        if (p && p.sig === sig) continue;
+        const oldNode = p && p.node;
+        let node;
+        if (item.live && b.type === 'text' && oldNode && oldNode.isConnected && oldNode._txt &&
+            typeof b.text === 'string' && b.text.startsWith(oldNode._txt.text)) {
+          updateLiveText(oldNode, b.text, false);
+          node = oldNode;
+        } else {
+          node = renderBlock(b, false, !!item.live);
+        }
+        if (oldNode && oldNode.parentNode === body) {
+          if (node) body.replaceChild(node, oldNode); else body.removeChild(oldNode);
+        } else if (node) {
+          body.appendChild(node);
+        }
+        prev[i] = { sig, node };
+      }
+      const lastNode = lastTextIdx >= 0 && prev[lastTextIdx] ? prev[lastTextIdx].node : null;
+      if (lastNode && item.live) lastNode.classList.add('cursor');
+      el._blk = prev;
+      el._live = !!item.live;
+      return;
+    }
     let from = 0;
     while (from < prev.length && from < blocks.length && prev[from] && prev[from].sig === blockSig(blocks[from])) from++;
     if (from === prev.length && from === blocks.length && !el._ph) return;
-    for (let i = from; i < prev.length; i++) {
-      const n = prev[i] && prev[i].node;
-      if (n && n.parentNode) n.parentNode.removeChild(n);
+    // B1：流式增长中的正文块原地更新变化尾部，保留稳定前缀节点、选区和滚动位置。
+    let start = from, reusedNode = null;
+    if (from < prev.length && from < blocks.length && item.live) {
+      const p = prev[from], b = blocks[from];
+      if (p && p.node && p.node.isConnected && b && b.type === 'text' && p.node._txt &&
+          typeof b.text === 'string' && b.text.startsWith(p.node._txt.text)) {
+        updateLiveText(p.node, b.text, false);
+        reusedNode = p.node;
+        prev.length = from;
+        prev.push({ sig: blockSig(b), node: reusedNode });
+        start = from + 1;
+      }
     }
-    prev.length = from;
+    if (!reusedNode) prev.length = from;
+    for (let i = start; i < prev.length; i++) {
+      const n = prev[i] && prev[i].node;
+      if (n && n !== reusedNode && n.parentNode) n.parentNode.removeChild(n);
+    }
     if (el._ph) { if (el._ph.parentNode) el._ph.parentNode.removeChild(el._ph); el._ph = null; }
     body.querySelectorAll('.md.cursor').forEach((n) => n.classList.remove('cursor'));
-    let lastTextIdx = -1;
-    blocks.forEach((b, i) => { if (b.type === 'text' || b.type === 'thinking') lastTextIdx = i; });
-    for (let i = from; i < blocks.length; i++) {
-      const node = renderBlock(blocks[i], i === lastTextIdx && !!item.live);
+    for (let i = start; i < blocks.length; i++) {
+      const node = renderBlock(blocks[i], i === lastTextIdx && !!item.live, !!item.live);
       if (node) body.appendChild(node);
       prev[i] = { sig: blockSig(blocks[i]), node };
     }
+    const lastNode = lastTextIdx >= 0 && prev[lastTextIdx] ? prev[lastTextIdx].node : null;
+    if (lastNode && item.live) lastNode.classList.add('cursor');
     el._blk = prev;
     el._live = !!item.live;
   }
@@ -464,6 +750,7 @@
   // 而且作战越长越明显。这里只动真正变了的那几块，头部和战果行就地补。
   function finishAI(el, item) {
     updateAI(el, item);
+    finalizeLiveTexts(el);
     el._live = false;
     el.classList.remove('live');
     const head = el.querySelector('.msg-h');
@@ -477,6 +764,7 @@
     }
     const body = el.querySelector('.body');
     if (body && item.result && !body.querySelector('.result-line')) body.appendChild(resultLine(item.result));
+    regroupTools(body);
   }
 
   function renderItem(item) {
@@ -511,7 +799,7 @@
       blocks.forEach((b, i) => { if (b.type === 'text' || b.type === 'thinking') lastTextIdx = i; });
       el._blk = blocks.map((b) => ({ sig: blockSig(b), node: null }));
       blocks.forEach((b, idx) => {
-        const node = renderBlock(b, idx === lastTextIdx && !!item.live);
+        const node = renderBlock(b, idx === lastTextIdx && !!item.live, !!item.live);
         if (node) { body.appendChild(node); el._blk[idx].node = node; }
       });
       el._live = !!item.live;
@@ -523,6 +811,7 @@
         el._ph = d;
       }
       if (item.result) body.appendChild(resultLine(item.result));
+      if (!item.live) regroupTools(body);
     } else if (item.kind === 'sys') {
       el.className = 'sysline' + (item.err ? ' err' : '');
       el.textContent = item.text;
@@ -567,20 +856,80 @@
     t.className = 'sl-t';
     t.textContent = b.text;
     d.appendChild(t);
-    if (b.note) {
+    if (b.note && !b.diag) {
       const n = document.createElement('span');
       n.className = 'sl-n';
       n.textContent = b.note;
       d.appendChild(n);
     }
-    return d;
+    if (!b.diag) return d;
+    const wrap = document.createElement('div');
+    wrap.className = 'sysline-wrap';
+    wrap.appendChild(d);
+    const det = document.createElement('details');
+    det.className = 'sl-diag';
+    const sum = document.createElement('summary');
+    sum.textContent = b.note || '查看诊断';
+    const pre = document.createElement('pre');
+    pre.textContent = b.diag;
+    det.appendChild(sum);
+    det.appendChild(pre);
+    wrap.appendChild(det);
+    return wrap;
   }
 
+  function isReadTool(b) {
+    return !!(b && b.type === 'tool' && ['Read', 'Glob', 'Grep', 'LS'].includes(b.name));
+  }
+  function regroupTools(body) {
+    if (!body) return;
+    const oldGroups = [...body.children].filter((n) => n.matches && n.matches('details.tool-grp'));
+    for (const g of oldGroups) {
+      const list = g.querySelector(':scope > .tg-list');
+      if (list) { while (list.firstChild) body.insertBefore(list.firstChild, g); }
+      g.remove();
+    }
+    let run = [];
+    const flushRun = () => {
+      for (const n of run) n.classList.remove('tg-key');
+      if (run.length < 2) { run = []; return; }
+      const counts = { ok: 0, err: 0, wait: 0, run: 0 };
+      for (const n of run) {
+        if (n.classList.contains('err')) { counts.err++; n.classList.add('tg-key'); }
+        else if (n.classList.contains('wait')) { counts.wait++; n.classList.add('tg-key'); }
+        else if (n.classList.contains('run')) { counts.run++; n.classList.add('tg-key'); }
+        else counts.ok++;
+      }
+      const parts = ['读取 ' + run.length + ' 个文件', '完成 ' + counts.ok];
+      if (counts.err) parts.push('失败 ' + counts.err);
+      if (counts.wait) parts.push('等待批准 ' + counts.wait);
+      if (counts.run) parts.push('执行中 ' + counts.run);
+      const d = document.createElement('details');
+      d.className = 'tool-grp';
+      const sum = document.createElement('summary');
+      sum.innerHTML = '<span class="tg-sum">' + esc(parts.join(' · ')) + '</span>';
+      const list = document.createElement('div');
+      list.className = 'tg-list';
+      const first = run[0];
+      body.insertBefore(d, first);
+      for (const n of run) list.appendChild(n);
+      d.appendChild(sum);
+      d.appendChild(list);
+      run = [];
+    };
+    const kids = [...body.children];
+    for (const n of kids) {
+      if (n.matches && n.matches('details.tool[data-read="1"]')) run.push(n);
+      else if (run.length) flushRun();
+    }
+    if (run.length) flushRun();
+  }
   function renderTool(b) {
     const m = toolMeta(b.name, b.input);
     const d = document.createElement('details');
     d.className = 'tool ' + (b.status || 'run') + (m.tag === 'UNIT' ? ' sub' : '');
     d.dataset.tool = b.id;
+    if (isReadTool(b)) d.dataset.read = '1';
     if (b.open) d.open = true;
     const st = b.status === 'ok' ? '完成' : b.status === 'err' ? (b.denied ? '已驳回' : '失败') : b.status === 'wait' ? '待批准' : '执行中';
     d.innerHTML = '<summary><span class="t-tag">' + m.tag + '</span><span class="t-name">' + esc(m.label) + '</span>' +
@@ -593,11 +942,21 @@
     const fill = () => {
       if (built) return;
       built = true;
-      let h = '';
+      let h = '<button type="button" class="t-copy" data-tcopy>复制本条</button>';
       if (b.input) h += '<h6>参数 / Input</h6>' + inputDetail(b.name, b.input);
       else if (b.partial) h += '<h6>参数 / Input</h6><pre>' + esc(trunc(b.partial, 4000)) + '</pre>';
       if (b.result != null) h += '<h6>回报 / Output</h6><pre>' + esc(trunc(b.result, 8000)) + '</pre>';
       detail.innerHTML = h;
+      const cp = detail.querySelector('[data-tcopy]');
+      if (cp) cp.addEventListener('click', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        const raw = (b.input != null ? (typeof b.input === 'string' ? b.input : JSON.stringify(b.input, null, 2)) : (b.partial || '')) +
+          (b.result != null ? '\n---\n' + b.result : '');
+        navigator.clipboard.writeText('[' + (b.name || 'tool') + ']\n' + raw).then(() => {
+          cp.textContent = '已复制';
+          setTimeout(() => { if (cp.isConnected) cp.textContent = '复制本条'; }, 1200);
+        });
+      });
     };
     if (b.open) fill();          // 之前手动展开过（保存了状态），直接建
     d.appendChild(detail);
@@ -619,7 +978,119 @@
     const f = $('feed');
     return f.scrollHeight - f.scrollTop - f.clientHeight < 80;
   }
-  function scrollBottom() { const f = $('feed'); f.scrollTop = f.scrollHeight; }
+  // A3：滚动分成「跟随末尾 / 阅读历史 / 跳转工具」三种状态。
+  // followBottom 只在贴底或主动回到底部时为真；用户上翻、选择文本后不再自动抢滚动。
+  let followBottom = true;
+  let scrollOpSeq = 0;     // 用户主动滚动序号：旧的锚点校正任务看到变化立即作废
+  let progTop = null;      // 最近一次程序写入的 scrollTop，用来区分用户滚动
+  let holdUntil = 0;       // 4.1：跨断点锚点保持期间，忽略布局重排触发的 scroll 事件
+  let userScrollAt = 0;
+  let anchorJob = null;    // 当前展开历史时的锚点校正任务
+  function setFeedTop(f, top) {
+    const before = f.scrollTop;
+    f.scrollTop = top;
+    if (f.scrollTop !== before) progTop = f.scrollTop;
+  }
+  function backBottomEl() {
+    let b = $('backBottom');
+    if (!b) {
+      b = document.createElement('button');
+      b.id = 'backBottom';
+      b.type = 'button';
+      b.className = 'back-bottom';
+      b.hidden = true;
+      b.addEventListener('click', () => scrollBottom());
+      document.body.appendChild(b);
+    }
+    return b;
+  }
+  function showBackBottom(text) {
+    const b = backBottomEl();
+    b.textContent = text || '有新回复 · 回到底部';
+    b.hidden = false;
+    const f = $('feed'), r = f.getBoundingClientRect();
+    const bw = b.offsetWidth || 132;
+    const vw = window.innerWidth || 1200;
+    b.style.left = Math.max(8, Math.min(vw - bw - 8, r.right - bw - 12)) + 'px';
+    b.style.top = Math.max(8, Math.min((window.innerHeight || 800) - 40, r.bottom - 54)) + 'px';
+  }
+  // 跨断点调整窗口宽度时保住阅读位置：贴底继续贴底，历史位置按首条可见消息锚定
+  let feedAnchor = null;
+  function captureFeedAnchor() {
+    const f = $('feed');
+    if (!f) return;
+    if (followBottom) { feedAnchor = null; return; }
+    const fr = f.getBoundingClientRect();
+    let hit = null;
+    for (const m of f.children) {
+      if (!m.classList || !m.classList.contains('msg')) continue;
+      const r = m.getBoundingClientRect();
+      if (r.bottom >= fr.top + 8) { hit = m; break; }
+    }
+    if (!hit) { feedAnchor = null; return; }
+    feedAnchor = { el: hit, off: hit.getBoundingClientRect().top - fr.top };
+  }
+  let anchorRefreshTimer = 0;
+  function queueAnchorCapture() {
+    requestAnimationFrame(() => { if (!followBottom) captureFeedAnchor(); });
+    // content-visibility 的真实高度、字体度量可能晚几帧才落定，落下后再校正一次锚点
+    clearTimeout(anchorRefreshTimer);
+    anchorRefreshTimer = setTimeout(() => {
+      if (!followBottom && performance.now() - userScrollAt > 60) captureFeedAnchor();
+    }, 180);
+  }
+  function restoreFeedAnchor() {
+    const f = $('feed');
+    if (!f || followBottom || !feedAnchor || !feedAnchor.el || !feedAnchor.el.isConnected) return;
+    const fr = f.getBoundingClientRect();
+    const delta = (feedAnchor.el.getBoundingClientRect().top - fr.top) - feedAnchor.off;
+    if (Math.abs(delta) > 0.5) setFeedTop(f, f.scrollTop + delta);
+  }
+  // 4.1：跨断点后布局还会继续变（输入区重测、侧栏收起、content-visibility 真实高度）。
+  // 用 feed 相对位置在接下来几百毫秒内持续校正，直到两帧稳定；用户自己滚动就立刻停手。
+  // 期间关掉浏览器原生 overflow-anchor，否则原生校正和手动补偿会叠加成双倍位移。
+  let holdRaf = 0, holdTimer = 0, holdToken = 0, holdPrevOA = null;
+  function holdFeedAnchor() {
+    const f = $('feed');
+    if (!f || followBottom || !feedAnchor || !feedAnchor.el || !feedAnchor.el.isConnected) return;
+    holdUntil = Math.max(holdUntil, performance.now() + 1300);
+    const my = ++holdToken;
+    const seq = scrollOpSeq;
+    const el = feedAnchor.el, off = feedAnchor.off;
+    const t0 = performance.now();
+    if (holdPrevOA === null) holdPrevOA = f.style.overflowAnchor;
+    f.style.overflowAnchor = 'none';
+    if (holdRaf) cancelAnimationFrame(holdRaf);
+    if (holdTimer) clearTimeout(holdTimer);
+    let stable = 0;
+    const finish = () => {
+      if (my !== holdToken) return;
+      if (holdPrevOA !== null) { f.style.overflowAnchor = holdPrevOA; holdPrevOA = null; }
+    };
+    const apply = () => {
+      holdRaf = 0;
+      if (my !== holdToken || scrollOpSeq !== seq || followBottom || !el.isConnected) { finish(); return; }
+      const fr = f.getBoundingClientRect();
+      const delta = (el.getBoundingClientRect().top - fr.top) - off;
+      if (Math.abs(delta) > 0.5) {
+        setFeedTop(f, f.scrollTop + delta);
+        stable = 0;
+      } else if (++stable >= 3 && performance.now() - t0 > 120) {
+        finish();
+        return;
+      }
+      if (performance.now() - t0 < 1200) holdRaf = requestAnimationFrame(apply);
+      else finish();
+    };
+    apply();
+  }
+  function hideBackBottom() { const b = $('backBottom'); if (b) b.hidden = true; }
+  function scrollBottom() {
+    const f = $('feed');
+    followBottom = true;
+    hideBackBottom();
+    setFeedTop(f, f.scrollHeight);
+  }
 
   // 打开作战必须停在最下面，但顺手设一次 scrollTop 不够：消息块用的是
   // content-visibility:auto，视口外的块在布局里只有 260px 的占位高度，
@@ -631,6 +1102,9 @@
   let pinSeq = 0, pinRaf = 0, lastPinAt = 0;
   function pinBottom() {
     const f = $('feed');
+    followBottom = true;
+    hideBackBottom();
+    if (anchorJob) anchorJob.stop();
     lastPinAt = performance.now();
     const my = ++pinSeq;
     let frames = 0, expected = -1, lastH = -1, stable = 0;
@@ -641,7 +1115,7 @@
       if (my !== pinSeq) return;
       const atBottom = f.scrollHeight - f.scrollTop - f.clientHeight < 8;
       if (expected >= 0 && f.scrollTop < expected - 4 && !atBottom) return;
-      f.scrollTop = f.scrollHeight;
+      setFeedTop(f, f.scrollHeight);
       expected = f.scrollTop;
     };
     const late = () => {
@@ -671,6 +1145,30 @@
   // 只给最近三条留住，超出就丢掉 —— 每条是几 MB 的 DOM，留多了反而吃内存。
   const feedCache = new Map();     // sessionId -> { frag, n, start }
   const FEED_KEEP = 3;
+  const readMarks = new Map();     // sessionId -> { item, offset }：切走时阅读位置，切回来恢复
+  function captureReadMark() {
+    if (!feedOwner) return;
+    const feed = $('feed');
+    if (followBottom) { readMarks.delete(feedOwner); return; }
+    const fr = feed.getBoundingClientRect();
+    let hit = null, fallback = null;
+    for (const m of feed.querySelectorAll('.msg')) {
+      const r = m.getBoundingClientRect();
+      if (r.top >= fr.top - 0.5 && r.bottom <= fr.bottom + 0.5) { hit = m; break; }
+      if (!fallback && r.bottom > fr.top + 0.5 && r.top < fr.bottom - 0.5) fallback = m;
+    }
+    // 单条消息比视口还高时没有「完整落在视口里」的块，退而记录第一条相交的消息；
+    // offset 会是负数，切回来时按同一个顶部偏移恢复，不会因为找不到 mark 被丢回底部/顶部。
+    if (!hit) hit = fallback;
+    if (!hit) return;
+    let item = null;
+    for (const [it, el] of elOf) {
+      if (el === hit) { item = it; break; }
+    }
+    if (!item) return;
+    readMarks.set(feedOwner, { item, offset: hit.getBoundingClientRect().top - fr.top });
+    while (readMarks.size > 12) readMarks.delete(readMarks.keys().next().value);
+  }
   // 窗口化：一条 13 MB 的作战有 160 条消息 / 4000 个工具块 / 4 万个节点，
   // 整份挂进 DOM 之后光是滚动，让新消息进入视口时排一次版就要 200–800ms（实测
   // p95 276ms、最慢 845ms）。只画末尾一段、更早的收成一条「展开」条之后，
@@ -680,25 +1178,42 @@
   // 窗口里已经画出来的估算节点数。追加 / 展开 / 收掉时就地加减，省得每次都把
   // 整条作战扫一遍（一条回复里可能有上千个工具块，扫一次比追加一条还贵）。
   const winCost = new Map();
+  function textLineCost(text) {
+    if (!text) return 0;
+    // 粗略估算换行数：<=40 行视为普通段落不计，超过时按节点数计入（上限 1200）
+    let n = 0;
+    for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10 && ++n > 40) break;
+    if (n <= 40) return 0;
+    let lines = n;
+    for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) lines++;
+    return Math.min(1200, lines);
+  }
   function itemCost(it) {
     let c = 20;
     if (!it) return c;
-    if (it.text) c += it.text.length / 200;
+    if (it.text) c += it.text.length / 200 + textLineCost(it.text);
     if (it.files) c += it.files.length * 12;
     for (const b of it.blocks || []) {
       c += b.type === 'tool' ? 10 : 4;
       if (b.children) c += b.children.length * 8;
-      if (b.text) c += Math.min(400, b.text.length / 400);
+      if (b.text) c += Math.min(400, b.text.length / 400) + textLineCost(b.text);
     }
     return c;
   }
   function winStartFor(s) {
     const n = s.items.length;
     let cost = 0, i = n;
+    let huge = 0;
     while (i > 0 && n - i < WIN_MAX) {
       const c = itemCost(s.items[i - 1]);
-      if (n - i >= WIN_MIN && cost + c > WIN_NODES) break;
+      const isHuge = c >= 1200;
+      // 百 KB 级单条消息本身就要几十毫秒渲染：窗口里最多放两条大消息，
+      // 否则打开一条 10 MiB 长作战会先同步渲染一长串大消息，点击后近半秒无反馈。
+      if (isHuge && huge >= 2) break;
+      const minNeed = isHuge ? 1 : WIN_MIN;
+      if (n - i >= minNeed && cost + c > WIN_NODES) break;
       cost += c; i--;
+      if (isHuge) huge++;
     }
     return i;
   }
@@ -710,37 +1225,131 @@
     b.onclick = () => expandEarlier(s);
     return b;
   }
+  // A3：手动锚点校正。记录锚点相对视口的 top，插入旧记录后只补偿当前残差；
+  // 浏览器原生 overflow-anchor 在补偿期间关掉，避免和手动补偿重复叠加。
+  // 初始几帧用 rAF 收敛，之后交给 ResizeObserver 处理迟到排版（content-visibility 真实高度、字体、缩略图）。
+  function keepAnchor(el, feed, targetTop, watchEls, restoreOA) {
+    if (anchorJob) anchorJob.stop();
+    const seq = scrollOpSeq;
+    const prevOA = restoreOA !== undefined ? restoreOA : feed.style.overflowAnchor;
+    feed.style.overflowAnchor = 'none';
+    let done = false, raf = 0, ro = null, stopTimer = 0, onResize = null;
+    let lastSet = null, started = 0, quiet = 0;
+    const deadline = performance.now() + 4000;
+    const job = {
+      stop() {
+        if (done) return;
+        done = true;
+        if (raf) cancelAnimationFrame(raf);
+        if (stopTimer) clearTimeout(stopTimer);
+        if (ro) { try { ro.disconnect(); } catch (_) { /* ignore */ } }
+        if (onResize) window.removeEventListener('resize', onResize);
+        if (anchorJob === job) {
+          anchorJob = null;
+          feed.style.overflowAnchor = prevOA;
+        }
+      }
+    };
+    anchorJob = job;
+    const apply = () => {
+      if (done || !el || !el.isConnected) return false;
+      const cur = el.getBoundingClientRect().top;
+      const delta = cur - targetTop;
+      if (Math.abs(delta) > 0.5) {
+        setFeedTop(feed, feed.scrollTop + delta);
+        lastSet = feed.scrollTop;
+        return true;
+      }
+      return false;
+    };
+    const tick = () => {
+      raf = 0;
+      if (done) return;
+      if (seq !== scrollOpSeq || !el || !el.isConnected) { job.stop(); return; }
+      if (lastSet !== null && Math.abs(feed.scrollTop - lastSet) > 2) { job.stop(); return; }
+      const moved = apply();
+      started++;
+      quiet = moved ? 0 : quiet + 1;
+      if (performance.now() > deadline) { job.stop(); return; }
+      if (moved || started < 2 || quiet < 3) raf = requestAnimationFrame(tick);
+    };
+    const wake = () => {
+      if (done) return;
+      if (seq !== scrollOpSeq || !el || !el.isConnected) { job.stop(); return; }
+      // ResizeObserver 回调在布局之后、绘制之前：当场补掉残差，避免先画出一帧跳位
+      const moved = apply();
+      started++;
+      quiet = moved ? 0 : quiet + 1;
+      if (performance.now() > deadline) { job.stop(); return; }
+      if (!raf) raf = requestAnimationFrame(tick);
+    };
+    apply();
+    raf = requestAnimationFrame(tick);
+    if (typeof ResizeObserver === 'function') {
+      try {
+        ro = new ResizeObserver(wake);
+        if (el) ro.observe(el);
+        for (const w of watchEls || []) ro.observe(w);
+      } catch (_) { ro = null; }
+    }
+    onResize = wake;
+    window.addEventListener('resize', onResize);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (!done) wake(); });
+    stopTimer = setTimeout(() => job.stop(), 4200);
+  }
+
   function expandEarlier(s) {
     if (s.id !== state.activeId) return;
     const cur = winStart.get(s.id) || 0;
     if (!cur) return;
-    // 一次展开多少按「估算节点数」算，不按条数：一条消息里可能塞着几百个工具块，
-    // 按固定 40 条展开一次能塞进两万个节点、一帧 130ms。按预算取，通常只加一两条。
+    // 一次展开多少按「估算节点数」算，不按条数：一条消息里可能塞着几百个工具块。
     let next = cur, cost = 0, taken = 0;
     while (next > 0 && cost < 3000 && taken < 60) { cost += itemCost(s.items[next - 1]); next--; taken++; }
     if (next === cur) return;
     const feed = $('feed');
     const bar = feed.querySelector('.feed-more');
-    const before = feed.scrollHeight;
+    // 锚点：第一条真正可见的稳定消息，记录它当前的视口 top
+    const fr = feed.getBoundingClientRect();
+    let anchorEl = null, anchorTop = 0;
+    const msgs = feed.querySelectorAll('.msg');
+    const visible = [];
+    // 优先第一条完整落在视口里的消息：顶部被裁掉一半的块还在占位高度上，跟着它会让下面正在读的内容跳动
+    for (const m of msgs) {
+      const r = m.getBoundingClientRect();
+      if (r.bottom <= fr.top + 1 || r.top >= fr.bottom - 1) continue;
+      visible.push(m);
+      if (!anchorEl && r.top >= fr.top - 0.5 && r.bottom <= fr.bottom + 0.5) { anchorEl = m; anchorTop = r.top; }
+    }
+    if (!anchorEl && visible.length) { anchorEl = visible[0]; anchorTop = visible[0].getBoundingClientRect().top; }
+    const before = anchorEl ? 0 : feed.scrollHeight;
     const frag = document.createDocumentFragment();
+    const inserted = [];
     for (let i = next; i < cur; i++) {
       const el = renderItem(s.items[i]);
       elOf.set(s.items[i], el);
+      itemCostSeen.set(s.items[i], itemCost(s.items[i]));
       frag.appendChild(el);
+      inserted.push(el);
     }
     winStart.set(s.id, next);
     winCost.set(s.id, (winCost.get(s.id) || 0) + cost);
+    const prevOA = feed.style.overflowAnchor;
+    if (anchorEl) feed.style.overflowAnchor = 'none';
+    const stBeforeInsert = feed.scrollTop;
     feed.insertBefore(frag, bar ? bar.nextSibling : feed.firstChild);
+    if (anchorEl) {
+      // 插入瞬间浏览器原生锚定若改过 scrollTop，记成程序写入，别被滚动监听当成用户上翻
+      if (feed.scrollTop !== stBeforeInsert) progTop = feed.scrollTop;
+    } else {
+      feed.style.overflowAnchor = prevOA;
+    }
     feedCache.delete(s.id);
     if (!bar) { /* 已经展开到头，没条可拆 */ }
     else if (next === 0) bar.remove();
     else bar.innerHTML = '<span>更早的 ' + next + ' 条记录</span><small>滚到顶部或点这里展开</small>';
-    // 新增的块在布局里先是 260px 的估算高度，直接补偿会和滚动位置对不上；
-    // 补两帧，等它们按真实高度排完再校一次。
-    const adjust = () => { feed.scrollTop += feed.scrollHeight - before; };
-    adjust();
-    requestAnimationFrame(adjust);
     lastExpandAt = performance.now();
+    if (anchorEl) keepAnchor(anchorEl, feed, anchorTop, inserted.concat(visible), prevOA);
+    else setFeedTop(feed, feed.scrollTop + (feed.scrollHeight - before));
   }
   let lastExpandAt = 0;
   // 从右栏子干员抽屉跳回对话区对应的工具行。只滚 .feed 自己，
@@ -767,8 +1376,11 @@
       if (p.tagName === 'DETAILS') p.open = true;
     }
     const feed = $('feed');
+    if (anchorJob) anchorJob.stop();
+    followBottom = false;
+    scrollOpSeq++;
     const r = node.getBoundingClientRect(), f = feed.getBoundingClientRect();
-    feed.scrollTop += (r.top - f.top) - Math.max(80, f.height * 0.32);
+    setFeedTop(feed, feed.scrollTop + (r.top - f.top) - Math.max(80, f.height * 0.32));
     node.classList.remove('jump-hit');
     void node.offsetWidth;
     node.classList.add('jump-hit');
@@ -783,9 +1395,23 @@
   function stashFeed() {
     const feed = $('feed');
     if (!feedOwner || !feed.children.length) return;
+    // 记下每条消息当前的真实高度：切回来恢复阅读位置时，即使大消息还处于
+    // content-visibility 的 260px 占位，也可以只排版视口里那一条，不必把
+    // 窗口里所有百 KB 级消息一起强制排版（4 条大消息会卡近半秒）。
+    const sized = [];
+    for (const k of feed.querySelectorAll('.msg')) {
+      const h = k.getBoundingClientRect().height;
+      if (h > 1) sized.push([k, Math.round(h)]);
+    }
+    for (const kv of sized) kv[0].style.containIntrinsicSize = 'auto ' + kv[1] + 'px';
     const frag = document.createDocumentFragment();
     const n = feed.children.length;
     while (feed.firstChild) frag.appendChild(feed.firstChild);
+    // 恢复阅读位置时强制显示的那条大消息，收进缓存树后把 content-visibility
+    // 交还给样式表（此时节点已脱离布局，不会触发重排）。
+    for (const k of frag.querySelectorAll('.msg')) {
+      if (k._cvHold) { k.style.contentVisibility = ''; k._cvHold = false; }
+    }
     feedCache.set(feedOwner, { frag, n, start: winStart.get(feedOwner) || 0 });
     while (feedCache.size > FEED_KEEP) feedCache.delete(feedCache.keys().next().value);
   }
@@ -793,6 +1419,10 @@
   function renderFeed() {
     const s = active();
     const feed = $('feed');
+    captureReadMark();
+    if (anchorJob) anchorJob.stop();
+    followBottom = true;
+    hideBackBottom();
     elOf.clear();
     dirty.clear();
     if (!s) { feed.replaceChildren(); return; }
@@ -804,7 +1434,11 @@
     const start = Math.min(winStart.has(s.id) ? winStart.get(s.id) : winStartFor(s), s.items.length);
     winStart.set(s.id, start);
     let winNodes = 0;
-    for (let i = start; i < s.items.length; i++) winNodes += itemCost(s.items[i]);
+    for (let i = start; i < s.items.length; i++) {
+      const c = itemCost(s.items[i]);
+      itemCostSeen.set(s.items[i], c);
+      winNodes += c;
+    }
     winCost.set(s.id, winNodes);
     const barCount = start > 0 ? 1 : 0;
     const hit = feedCache.get(s.id);
@@ -831,13 +1465,54 @@
     feedOwner = s.id;
     $('empty').hidden = s.items.length > 0;
     if (!s.items.length) setGreeting();
-    pinBottom();                                   // 不管哪条作战、新建还是切回来，一律停在最下面
+    const mark = readMarks.get(s.id);
+    const markEl = mark ? elOf.get(mark.item) : null;
+    if (mark && markEl && markEl.isConnected) {
+      // 切走前正在读历史：回到这条作战时恢复到之前读到的那一行
+      followBottom = false;
+      const fr = feed.getBoundingClientRect();
+      const targetTop = fr.top + mark.offset;
+      // 挂回来的缓存树里，滚出视口的大消息只有 260px 的 content-visibility 估算高度，
+      // scrollHeight 会被压得很小，直接 setFeedTop 会被浏览器截断（超长记录切回来掉到顶部）。
+      // 先让窗口内消息按真实高度排一次，恢复位置后再交还给 content-visibility。
+      // 如果 mark 是一条比视口还高、顶部已经滚出视口的大消息（offset<0），视口里只看得到
+      // 这一条：只强制排版 markEl 本身，前面的大消息保留占位高度就够了——位置按
+      // markEl 自身的视口偏移恢复，和前面几条的高度无关，避免为它们白排几百毫秒。
+      let restoreCV = [];
+      if (mark.offset < 0) {
+        // 这条大消息正是博士在读的：让它一直保持 visible，直到离开这条作战
+        // 被 stashFeed 收走。下一帧改回 auto 会让浏览器把几万像素高的内容
+        // 重新判一次，实测多出上百毫秒的同步排版。
+        markEl._cvHold = true;
+        markEl.style.contentVisibility = 'visible';
+        restoreCV = null;
+      } else {
+        for (const k of feed.children) {
+          if (k.classList && k.classList.contains('msg')) {
+            restoreCV.push([k, k.style.contentVisibility]);
+            k.style.contentVisibility = 'visible';
+          }
+          if (k === markEl) break;
+        }
+      }
+      void feed.offsetHeight;
+      setFeedTop(feed, feed.scrollTop + (markEl.getBoundingClientRect().top - targetTop));
+      if (restoreCV && restoreCV.length) requestAnimationFrame(() => { for (const kv of restoreCV) kv[0].style.contentVisibility = kv[1]; });
+      const watch = [];
+      for (const m of feed.querySelectorAll('.msg')) {
+        const r = m.getBoundingClientRect();
+        if (r.bottom > fr.top && r.top < fr.bottom) watch.push(m);
+      }
+      keepAnchor(markEl, feed, targetTop, watch);
+    } else {
+      pinBottom();                                 // 没有阅读记录（或记录已不在窗口里）就停在最下面
+    }
   }
 
   function appendItem(s, item) {
     s.items.push(item);
     if (s.id !== state.activeId) return;
-    const stick = nearBottom();
+    const stick = followBottom;
     const el = renderItem(item);
     el.classList.add('enter');
     // enter 只为了播一次进场动画；不摘掉的话它会一直把 content-visibility 钉成 visible，
@@ -846,7 +1521,9 @@
     elOf.set(item, el);
     $('feed').appendChild(el);
     $('empty').hidden = true;
-    winCost.set(s.id, (winCost.get(s.id) || 0) + itemCost(item));
+    const ic = itemCost(item);
+    itemCostSeen.set(item, ic);
+    winCost.set(s.id, (winCost.get(s.id) || 0) + ic);
     if (stick) { scrollBottom(); trimLiveWindow(s); }
   }
 
@@ -883,24 +1560,41 @@
     scrollBottom();                                       // 收掉的在上面，位置会跳，直接顶回底
   }
 
+  const itemCostSeen = new WeakMap();
+  function syncItemCost(s, item) {
+    if (!s || !s.id || !item || !winStart.has(s.id)) return;
+    const idx = s.items ? s.items.indexOf(item) : -1;
+    if (idx < 0 || idx < winStart.get(s.id)) return;
+    const nowCost = itemCost(item);
+    const old = itemCostSeen.get(item);
+    if (old === undefined) { itemCostSeen.set(item, nowCost); return; }
+    if (nowCost === old) return;
+    itemCostSeen.set(item, nowCost);
+    winCost.set(s.id, Math.max(0, (winCost.get(s.id) || 0) + nowCost - old));
+    if (winCost.get(s.id) > WIN_NODES * 1.5 && followBottom && s.id === state.activeId) trimLiveWindow(s);
+  }
   function markDirty(s, item) {
     // 存盘时靠这个戳判断哪几条动过（见 persist.js）：内容变了就得盖一次
     window.PRTSText.bump(item);
+    syncItemCost(s, item);
     // 不在前台的时候内容变了：那条作战存下来的 DOM 树已经过期，直接丢掉。
     // 以前只比对条数，后台跑完的回复（条数不变、内容全变）切回来是半截的。
     if (s.id !== state.activeId) { feedCache.delete(s.id); return; }
     dirty.add(item);
+    if (!dirtySince) dirtySince = performance.now();
     if (!flushQueued) {
       flushQueued = true;
       const wait = Math.max(0, 66 - (performance.now() - lastFlush));
       setTimeout(() => requestAnimationFrame(flush), wait);
     }
   }
-  let lastFlush = 0;
+  let lastFlush = 0, dirtySince = 0;
   function flush() {
     flushQueued = false;
     lastFlush = performance.now();
-    const stick = nearBottom();
+    if (dirtySince) { tele.queueMs = +(performance.now() - dirtySince).toFixed(1); dirtySince = 0; }
+    const tFlush = performance.now();
+    const stick = followBottom;
     for (const item of dirty) {
       const old = elOf.get(item);
       if (!old || !old.isConnected) continue;
@@ -915,11 +1609,122 @@
       elOf.set(item, el);
     }
     dirty.clear();
+    markLayout(performance.now() - tFlush);
     if (stick) scrollBottom();
+    else if (!followBottom) showBackBottom('有新内容 · 回到底部');
   }
 
   // ---------------- 渲染：侧栏 / HUD ----------------
   let renamingId = null;
+  // A1：作战列表按 sessionId 维护已建好的行（Map），标题 / 时间 / 目录 / 选中 / 运行态分别就地更新。
+  // 行数多时再做可见范围渲染：只挂视口 + 上下缓冲约 24–40 行，前后用空 li 占位撑出滚动高度。
+  // 搜索结果与 DOM 节点分开：完整结果在 opShown / state.list，右键、F2、Enter、搜索都按完整数据定位。
+  const opRows = new Map();          // id -> { li, code, when, t, zone, more, sig, cls, cwd }
+  const opSearchCache = new WeakMap(); // 摘要对象 -> 规范化搜索文本
+  const opHeights = new Map();       // id -> 实测外高（含 margin）
+  const OP_ROW_EST = 64, OP_BUF = 14;
+  let opShown = [];                  // 当前搜索后的完整摘要列表
+  let opMeasureKey = '';
+  function opSearchText(s) {
+    let t = opSearchCache.get(s);
+    if (t === undefined) {
+      t = ((s.title || '') + '\u0001' + (s.code || '') + '\u0001' + (s.cwd || '')).toLowerCase();
+      opSearchCache.set(s, t);
+    }
+    return t;
+  }
+  function createOpRow(s) {
+    const li = document.createElement('li');
+    li.dataset.id = s.id;
+    li.innerHTML = '<span class="code"></span><span class="when"></span><span class="t"></span>' +
+      '<button class="more" title="更多操作（右键也可以）" aria-label="更多操作"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="13" cy="8" r="1.4"/></svg></button>';
+    const row = {
+      li,
+      code: li.querySelector('.code'),
+      when: li.querySelector('.when'),
+      t: li.querySelector('.t'),
+      zone: null,
+      more: li.querySelector('.more'),
+      sig: '',
+      cls: '',
+      cwd: ''
+    };
+    li.title = '双击重命名';
+    li.addEventListener('click', (e) => {
+      if (e.target.closest('.more') || e.target.closest('input')) return;
+      openSession(li.dataset.id);
+    });
+    row.more.addEventListener('click', (e) => { e.stopPropagation(); openOpMenu(li.dataset.id, e.currentTarget); });
+    li.addEventListener('contextmenu', (e) => { e.preventDefault(); openOpMenu(li.dataset.id, null, e.clientX, e.clientY); });
+    return row;
+  }
+  function updateOpRow(row, s) {
+    const code = 'OP ' + (s.code || '');
+    const when = fmtWhen(s.updatedAt || s.createdAt);
+    const title = s.title || '未命名作战';
+    const cwd = s.cwd || '';
+    const sig = code + '\u0001' + when + '\u0001' + title + '\u0001' + cwd;
+    if (row.sig !== sig) {
+      if (row.cwd !== cwd) { opHeights.delete(s.id); row.cwd = cwd; }
+      if (row.code.textContent !== code) row.code.textContent = code;
+      if (row.when.textContent !== when) row.when.textContent = when;
+      if (row.t.textContent !== title) row.t.textContent = title;
+      if (cwd) {
+        if (!row.zone) {
+          row.zone = document.createElement('span');
+          row.zone.className = 'zone-tag';
+          row.li.insertBefore(row.zone, row.more);
+        }
+        if (row.zone.title !== cwd) row.zone.title = cwd;
+        const bn = baseName(cwd);
+        if (row.zone.textContent !== bn) row.zone.textContent = bn;
+      } else if (row.zone) {
+        row.zone.remove();
+        row.zone = null;
+      }
+      row.sig = sig;
+    }
+    const cls = 'op-item' + (s.id === state.activeId ? ' active' : '') + (state.runBySession.has(s.id) ? ' running' : '');
+    if (row.cls !== cls) { row.li.className = cls; row.cls = cls; }
+  }
+  function opPrefix(shown) {
+    const p = new Array(shown.length + 1);
+    p[0] = 0;
+    for (let i = 0; i < shown.length; i++) p[i + 1] = p[i] + (opHeights.get(shown[i].id) || OP_ROW_EST);
+    return p;
+  }
+  function opSpacer(ul, cls) {
+    let sp = ul.querySelector('li.op-spacer.' + cls);
+    if (!sp) {
+      sp = document.createElement('li');
+      sp.className = 'op-spacer ' + cls;
+      sp.setAttribute('aria-hidden', 'true');
+    }
+    return sp;
+  }
+  function showListEmpty(ul, html) {
+    // 清掉已挂载的行（保留 opRows 里的节点以便搜索清空后复用），只放一条提示
+    while (ul.firstChild) ul.removeChild(ul.firstChild);
+    const li = document.createElement('li');
+    li.className = 'op-empty';
+    li.innerHTML = html;
+    ul.appendChild(li);
+  }
+  function measureOpRows(shown, start, end) {
+    const ul = $('opList');
+    let changed = false;
+    for (let i = start; i < end; i++) {
+      const id = shown[i].id;
+      if (opHeights.has(id)) continue;
+      const row = opRows.get(id);
+      if (!row || row.li.parentNode !== ul) continue;
+      const r = row.li.getBoundingClientRect();
+      const cs = getComputedStyle(row.li);
+      const h = r.height + (parseFloat(cs.marginBottom) || 0);
+      if (h > 0) { opHeights.set(id, h); changed = true; }
+    }
+    return changed;
+  }
   function renderList() {
     if (renamingId) return;
     const ul = $('opList');
@@ -930,56 +1735,102 @@
     if (orun) { const n = String(state.runBySession.size); if (orun.textContent !== n) orun.textContent = n; }
     const q = ($('opSearch').value || '').trim().toLowerCase();
     const shown = q
-      ? state.list.filter((s) => [s.title, s.code, s.cwd].some((v) => String(v || '').toLowerCase().includes(q)))
+      ? state.list.filter((s) => opSearchText(s).includes(q))
       : state.list;
-    // 内容没变就不重画。以前每次按键 / 每条后台事件都清空重建整个列表，
-    // 记录一多就掉帧，而且会把正在往下翻的滚动位置顶回顶部。
-    const rowKey = (s) => s.id + '\u0001' + s.updatedAt + '\u0001' + (s.title || '') + '\u0001' + (s.cwd || '');
-    const sig = q + '|' + shown.map(rowKey).join('\u0002') + '|' + state.list.length;
-    const act = shown.map((s) => (s.id === state.activeId ? '1' : '0') + (state.runBySession.has(s.id) ? '1' : '0')).join('');
-    if (renderList.sig === sig && renderList.act === act) return;
-    // 只是换了个选中的作战：就地改 class。整份重建会把几十行 li（每行都带 SVG）
-    // 推倒重排一遍，切一次作战就多几十毫秒的排版。
-    if (renderList.sig === sig && ul.children.length === shown.length) {
-      let ok = true;
-      for (let i = 0; i < shown.length; i++) {
-        const li = ul.children[i];
-        if (!li || li.dataset.id !== shown[i].id) { ok = false; break; }
-        const cls = 'op-item' + (shown[i].id === state.activeId ? ' active' : '') + (state.runBySession.has(shown[i].id) ? ' running' : '');
-        if (li.className !== cls) li.className = cls;
-      }
-      if (ok) { renderList.act = act; return; }
-    }
-    renderList.sig = sig;
-    renderList.act = act;
-    const keepTop = ul.scrollTop;
-    ul.innerHTML = '';
+    opShown = shown;
     if (!state.list.length) {
-      ul.innerHTML = '<li class="op-empty">暂无作战记录。</li>';
+      showListEmpty(ul, '暂无作战记录。');
       return;
     }
     if (!shown.length) {
-      ul.innerHTML = '<li class="op-empty">没有匹配「' + esc(q) + '」的作战记录。</li>';
+      showListEmpty(ul, '没有匹配「' + esc(q) + '」的作战记录。');
       return;
     }
-    for (const s of shown) {
-      const li = document.createElement('li');
-      li.dataset.id = s.id;
-      li.className = 'op-item' + (s.id === state.activeId ? ' active' : '') + (state.runBySession.has(s.id) ? ' running' : '');
-      li.innerHTML = '<span class="code">OP ' + esc(s.code || '') + '</span><span class="when">' + fmtWhen(s.updatedAt || s.createdAt) + '</span>' +
-        '<span class="t"></span>' + (s.cwd ? '<span class="zone-tag" title="' + esc(s.cwd) + '">' + esc(baseName(s.cwd)) + '</span>' : '') +
-        '<button class="more" title="更多操作（右键也可以）" aria-label="更多操作"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="13" cy="8" r="1.4"/></svg></button>';
-      li.querySelector('.t').textContent = s.title || '未命名作战';
-      li.title = '双击重命名';
-      li.addEventListener('click', (e) => {
-        if (e.target.closest('.more') || e.target.closest('input')) return;
-        openSession(s.id);
-      });
-      li.querySelector('.more').addEventListener('click', (e) => { e.stopPropagation(); openOpMenu(s.id, e.currentTarget); });
-      li.addEventListener('contextmenu', (e) => { e.preventDefault(); openOpMenu(s.id, null, e.clientX, e.clientY); });
-      ul.appendChild(li);
+    const oldEmpty = ul.querySelector('.op-empty');
+    if (oldEmpty) oldEmpty.remove();
+    // 宽度 / 缩放 / 字体变化时清空实测高度缓存
+    const mkey = (ul.clientWidth || 0) + '|' + (window.devicePixelRatio || 1);
+    if (mkey !== opMeasureKey) {
+      if (ul.clientWidth) { opHeights.clear(); opMeasureKey = mkey; }
     }
-    ul.scrollTop = keepTop;
+    const p = opPrefix(shown);
+    const total = p[shown.length];
+    const ch = ul.clientHeight || ul.getBoundingClientRect().height || 600;
+    const maxScroll = Math.max(0, total - ch);
+    if (ul.scrollTop > maxScroll) ul.scrollTop = maxScroll;
+    const st = Math.max(0, ul.scrollTop);
+    let start = 0;
+    while (start < shown.length && p[start + 1] <= st) start++;
+    start = Math.max(0, start - OP_BUF);
+    let end = start;
+    while (end < shown.length && p[end] < st + ch) end++;
+    end = Math.min(shown.length, end + OP_BUF);
+    if (end <= start) end = Math.min(shown.length, start + 1);
+    // 正在操作的焦点行 / 改名输入框不回收
+    const ae = document.activeElement;
+    if (ae && ul.contains(ae)) {
+      const fli = ae.closest && ae.closest('.op-item');
+      if (fli) {
+        const fi = shown.findIndex((x) => x.id === fli.dataset.id);
+        if (fi >= 0 && fi < start) start = fi;
+        else if (fi >= end) end = fi + 1;
+      }
+    }
+    const topSp = opSpacer(ul, 'op-top');
+    const botSp = opSpacer(ul, 'op-bot');
+    topSp.style.height = p[start] + 'px';
+    botSp.style.height = Math.max(0, total - p[end]) + 'px';
+    const desired = [topSp];
+    for (let i = start; i < end; i++) {
+      const s = shown[i];
+      let row = opRows.get(s.id);
+      if (!row) { row = createOpRow(s); opRows.set(s.id, row); }
+      updateOpRow(row, s);
+      desired.push(row.li);
+    }
+    desired.push(botSp);
+    // 相同顺序的现有节点原位保留，只有顺序/范围变化时才移动
+    for (let i = 0; i < desired.length; i++) {
+      const el = desired[i];
+      if (ul.children[i] !== el) ul.insertBefore(el, ul.children[i] || null);
+    }
+    while (ul.children.length > desired.length) ul.removeChild(ul.lastChild);
+    if (measureOpRows(shown, start, end)) {
+      const p2 = opPrefix(shown);
+      topSp.style.height = p2[start] + 'px';
+      botSp.style.height = Math.max(0, p2[shown.length] - p2[end]) + 'px';
+    }
+    const liveIds = new Set();
+    for (const s of state.list) liveIds.add(s.id);
+    for (const [id, row] of opRows) {
+      if (!liveIds.has(id)) {
+        opRows.delete(id);
+        opHeights.delete(id);
+        if (row.li.parentNode) row.li.remove();
+      }
+    }
+  }
+  // 把指定 id 的行滚进窗口并挂载（F2 重命名、菜单操作等按完整数据定位时用）
+  function ensureOpRow(id) {
+    const ul = $('opList');
+    let row = opRows.get(id);
+    if (row && row.li.parentNode === ul) return row;
+    const idx = opShown.findIndex((x) => x.id === id);
+    if (idx < 0) return null;
+    const p = opPrefix(opShown);
+    const ch = ul.clientHeight || 600;
+    const rowH = opHeights.get(id) || OP_ROW_EST;
+    if (p[idx] < ul.scrollTop + 4 || p[idx] + rowH > ul.scrollTop + ch - 4) {
+      ul.scrollTop = Math.max(0, p[idx] - ch * 0.4);
+    }
+    renderList();
+    row = opRows.get(id);
+    return row && row.li.parentNode === ul ? row : null;
+  }
+  function opFirstShownId() {
+    const q = ($('opSearch').value || '').trim().toLowerCase();
+    const list = q ? state.list.filter((s) => opSearchText(s).includes(q)) : state.list;
+    return list.length ? list[0].id : null;
   }
 
   // ---------------- 作战记录操作菜单（「⋯」按钮或右键） ----------------
@@ -1022,8 +1873,8 @@
     }
     closeOpMenu();
     if (act === 'rename') {
-      const li = $('opList').querySelector('.op-item[data-id="' + id + '"]');
-      if (li) renameSession(id, li.querySelector('.t'));
+      const row = ensureOpRow(id);
+      if (row) renameSession(id, row.t);
     } else if (act === 'zone') {
       const r = await api.fs.openPath(entry.cwd);
       if (r) toast(r === 'not found' ? '部署区域不存在，可能已被移动或删除' : '无法打开：' + r, 2400);
@@ -1068,11 +1919,13 @@
         entry.title = title;
         if (s) { s.title = title; persist(s, true); }
         if (id === state.activeId) renderHead();
+        // 保留行节点的增量渲染下，先把输入框换回原来的标题 span，再让 renderList 就地更新文字
+        if (inp.isConnected) inp.replaceWith(span);
         renderList();
       } else {
-        // 取消或者没改动：数据没变，renderList 的签名也就没变、会直接早退，
-        // 输入框会永远卡在侧栏里（之后再点改名连 .t 都找不到）。把原来的标题元素放回去。
+        // 取消或者没改动：把原来的标题元素放回去；改名期间被跳过的列表更新在这里补画
         if (inp.isConnected) inp.replaceWith(span);
+        renderList();
       }
     };
     inp.addEventListener('keydown', (e) => {
@@ -1094,8 +1947,107 @@
   // 全局「有没有作战在跑」的状态：舞台特效、主进程托盘、装饰层待机屏都靠它。
   // 抽成独立函数，后台 run 收尾时也要刷一次——以前只在当前作战重画时顺带更新，
   // 用户切去别的作战时舞台一直闪「作战进行中」，托盘也以为还有 run 在跑。
+  function syncFeedLive() {
+    const f = $('feed');
+    if (!f) return;
+    const busy = state.runs.size > 0 || state.sending.size > 0;
+    const want = busy ? 'off' : 'polite';
+    if (f.getAttribute('aria-live') !== want) f.setAttribute('aria-live', want);
+  }
+  function updateRunPhase() {
+    const el = $('runPhase');
+    if (!el) return;
+    const s = active();
+    let t = '', cls = '';
+    if (s) {
+      const waiting = state.reqQueue.some((r) => { const rr = state.runs.get(r.runId); return !!(rr && rr.sid === s.id); });
+      const runId = state.runBySession.get(s.id);
+      const run = runId ? state.runs.get(runId) : null;
+      if (state.sending.has(s.id)) { t = '提交中…'; cls = 'busy'; }
+      else if (waiting) { t = '等待批准'; cls = 'wait'; }
+      else if (run) {
+        if (run.stopping) { t = '停止中…'; cls = 'stop'; }
+        else { t = '正在执行'; cls = 'busy'; }
+      } else {
+        const items = s.items || [];
+        for (let i = items.length - 1; i >= 0; i--) {
+          const it = items[i];
+          if (it.kind === 'ai') {
+            if (it.live) { t = '正在执行'; cls = 'busy'; }
+            else if (it.result) {
+              t = it.result.aborted ? '已中止' : it.result.isError ? '执行失败' : '已完成';
+              cls = it.result.aborted || it.result.isError ? 'warn' : 'ok';
+            }
+            break;
+          }
+        }
+      }
+    }
+    el.hidden = !t;
+    if (el.textContent !== t) el.textContent = t;
+    const cn = 'run-phase' + (cls ? ' ' + cls : '');
+    if (el.className !== cn) el.className = cn;
+  }
+  function updateHudBadge() {
+    const s = active();
+    let fails = 0;
+    if (s) {
+      const items = s.items || [];
+      for (let i = Math.max(0, items.length - 40); i < items.length; i++) {
+        const it = items[i];
+        if (it.kind !== 'ai') continue;
+        for (const b of it.blocks || []) if (b.type === 'tool' && b.status === 'err' && !b.denied) fails++;
+      }
+    }
+    const n = state.reqQueue.length + fails;
+    const badge = $('hudBadge');
+    if (badge) { badge.hidden = n <= 0; badge.textContent = n > 99 ? '99+' : String(n); }
+    const btn = $('hudToggle');
+    if (btn) btn.title = n > 0 ? ('打开状态面板（待处理 ' + n + '）') : '打开状态面板';
+  }
+  function readSideState() {
+    try { return JSON.parse(localStorage.getItem('prts.sideCollapsed') || '{}') || {}; } catch (_) { return {}; }
+  }
+  function applySideState() {
+    const st = readSideState();
+    const L = !!st.left, R = !!st.right;
+    document.body.classList.toggle('side-left-collapsed', L);
+    document.body.classList.toggle('side-right-collapsed', R);
+    const narrow = !!(window.matchMedia && matchMedia('(max-width: 1120px)').matches);
+    const bl = $('sideLeftBtn'), br = $('sideRightBtn');
+    if (bl) { bl.setAttribute('aria-pressed', L ? 'true' : 'false'); bl.title = L ? '展开作战记录栏' : '折叠作战记录栏'; }
+    if (br) {
+      br.setAttribute('aria-pressed', R ? 'true' : 'false');
+      br.title = narrow ? '打开状态面板' : (R ? '展开状态栏' : '折叠状态栏');
+    }
+    requestAnimationFrame(() => { autoLastH = -1; autoWidth = -1; measureInput(); });
+  }
+  function toggleSide(which) {
+    const st = readSideState();
+    st[which] = !st[which];
+    try { localStorage.setItem('prts.sideCollapsed', JSON.stringify(st)); } catch (_) {}
+    applySideState();
+  }
+  function setHudDrawer(open, returnFocus) {
+    const b = document.body;
+    const was = b.classList.contains('hud-drawer-open');
+    b.classList.toggle('hud-drawer-open', !!open);
+    const bd = $('hudBackdrop'); if (bd) bd.hidden = !open;
+    const btn = $('hudToggle'); if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) {
+      setTimeout(() => {
+        const c = $('hudClose');
+        if (c && c.offsetParent !== null) { try { c.focus(); } catch (_) {} }
+      }, 30);
+    } else if (was && returnFocus) {
+      const t = $('hudToggle');
+      if (t) { try { t.focus(); } catch (_) {} }
+    }
+  }
   function renderRunState() {
     const n = state.runs.size;
+    tele.runs = n;
+    syncFeedLive();
     FX.setBusy(n > 0);
     // 主进程的托盘标题和关窗提示要知道屏幕上在跑几条
     if (api.app && api.app.reportRuns && n !== renderRunState._n) {
@@ -1118,6 +2070,8 @@
     }
     const busy = state.runBySession.has(s.id);
     renderRunState();
+    updateRunPhase();
+    updateHudBadge();
     $('composer').classList.toggle('busy', busy);
     const st = $('opState');
     st.className = 'op-state' + (busy ? ' busy' : '');
@@ -1213,9 +2167,20 @@
     if (box) box.classList.toggle('danger', mode === 'bypassPermissions');
   }
 
+  let lastHudKey = '';
   function renderHud() {
     const s = active();
     if (!s) return;
+    updateHudBadge();
+    // B2：按数据签名跳过无变化的整块重写（目标列表、工作区、徽章、数字）。
+    const provSig = (state.config.providers || []).map((p) => p.id + ':' + (p.models || []).length).join(',');
+    const hudKey = JSON.stringify([s.id, s.usage, s.todos, s.cwd, s.sdkSessionId, s.model, s.permMode,
+      state.runBySession.has(s.id), state.config.contextWindow || 0, state.config.active || null, provSig, s.code, s.createdAt]);
+    if (hudKey === lastHudKey) {
+      if (window.PRTSHud && window.PRTSHud.syncUnits) { try { window.PRTSHud.syncUnits(); } catch { /* ignore */ } }
+      return;
+    }
+    lastHudKey = hudKey;
     const h = hudNumbers(s);
     const sanNow = $('sanNow');
     // 有数据时照旧滚数字；没数据就直接写 —，别滚出一串假数字
@@ -1285,16 +2250,92 @@
   // 打开过的会话都留在内存里：只保留最近若干个，长期使用才不会一直涨。
   // 未落盘的新会话、有草稿的会话、正在发送流程里的会话不能被挤掉——挤掉后
   // 侧栏还有记录，内存与磁盘却都没有对应会话。
+  // 4.2.31：缓存既限条数也限合计字节；优先淘汰可恢复的非活动视图，
+  // 活动 / 在途请求 / 草稿 / 脏写入 / 未落盘的新会话一律保留。
+  const CACHE_MAX_ENTRIES = 8;
+  const CACHE_MAX_BYTES = 24 * 1024 * 1024;
+  const CACHE_STATS = window.__PRTSCacheStats = window.__PRTSCacheStats || {
+    entries: 0, bytes: 0, maxEntries: CACHE_MAX_ENTRIES, maxBytes: CACHE_MAX_BYTES,
+    evictions: 0, evictedByEntries: 0, evictedByBytes: 0, evictedDerived: 0,
+    protectedSkips: {}, lastEviction: null, peakBytes: 0, peakEntries: 0, feedEntries: 0
+  };
+  function sessionBytes(s) {
+    const seen = new Set();
+    const walk = (v, d) => {
+      if (v === null || v === undefined) return 0;
+      const t = typeof v;
+      if (t === 'string') return v.length * 2 + 8;
+      if (t === 'number') return 8;
+      if (t === 'boolean') return 4;
+      if (t !== 'object') return 0;
+      if (d > 12 || seen.has(v)) return 16;
+      seen.add(v);
+      if (Array.isArray(v)) { let n = 16; for (let i = 0; i < v.length; i++) n += walk(v[i], d + 1); return n; }
+      let n = 32;
+      for (const k in v) if (Object.prototype.hasOwnProperty.call(v, k)) n += k.length * 2 + walk(v[k], d + 1);
+      return n;
+    };
+    return walk(s, 0);
+  }
+  function clearDerivedCache(id) {
+    let cleared = 0;
+    if (feedCache.delete(id)) cleared++;
+    if (winStart.delete(id)) cleared++;
+    if (winCost.delete(id)) cleared++;
+    if (readMarks.delete(id)) cleared++;
+    try {
+      if (window.PRTSText && typeof window.PRTSText.forget === 'function') { window.PRTSText.forget(id); cleared++; }
+    } catch (_) { /* ignore */ }
+    return cleared;
+  }
+  function cacheProtectedReason(id, s) {
+    if (id === state.activeId) return 'active';
+    if (state.runBySession.has(id)) return 'running';
+    if (state.sending.has(id)) return 'sending';
+    if (s && s._unsaved) return 'unsaved';
+    if (drafts.has(id)) return 'draft';
+    const w = writers.get(id);
+    if (w && (w.inflight || w.dirty || w.status === 'failed' || w.retryTimer)) return 'dirty';
+    if (saveTimers.has(id) || saveDeadlines.has(id) || idleSaves.has(id)) return 'dirty';
+    return '';
+  }
+  function refreshCacheStats() {
+    let bytes = 0, entries = 0;
+    for (const s of state.cache.values()) { bytes += sessionBytes(s); entries++; }
+    CACHE_STATS.entries = entries;
+    CACHE_STATS.bytes = bytes;
+    CACHE_STATS.feedEntries = feedCache.size;
+    if (bytes > CACHE_STATS.peakBytes) CACHE_STATS.peakBytes = bytes;
+    if (entries > CACHE_STATS.peakEntries) CACHE_STATS.peakEntries = entries;
+  }
   function trimCache() {
-    if (state.cache.size <= 10) return;
-    for (const id of Array.from(state.cache.keys())) {
-      if (state.cache.size <= 10) break;
-      if (id === state.activeId || state.runBySession.has(id) || state.sending.has(id)) continue;
-      const s = state.cache.get(id);
-      if (s && s._unsaved) continue;
-      if (drafts.has(id)) continue;
-      state.cache.delete(id);
+    if (!state.cache.size) { refreshCacheStats(); return; }
+    let total = 0;
+    const sizes = new Map();
+    for (const [id, s] of state.cache) { const b = sessionBytes(s); sizes.set(id, b); total += b; }
+    let overEntries = state.cache.size > CACHE_MAX_ENTRIES;
+    let overBytes = total > CACHE_MAX_BYTES;
+    while (overEntries || overBytes) {
+      let victim = null;
+      for (const [id, s] of state.cache) {
+        const why = cacheProtectedReason(id, s);
+        if (why) { CACHE_STATS.protectedSkips[why] = (CACHE_STATS.protectedSkips[why] || 0) + 1; continue; }
+        victim = id; break;
+      }
+      if (!victim) break;
+      const b = sizes.get(victim) || 0;
+      const reason = overBytes ? 'bytes' : 'entries';
+      state.cache.delete(victim);
+      total -= b; sizes.delete(victim);
+      const derived = clearDerivedCache(victim);
+      CACHE_STATS.evictions++;
+      if (reason === 'bytes') CACHE_STATS.evictedByBytes++; else CACHE_STATS.evictedByEntries++;
+      CACHE_STATS.evictedDerived += derived;
+      CACHE_STATS.lastEviction = { bytes: b, reason, derived };
+      overEntries = state.cache.size > CACHE_MAX_ENTRIES;
+      overBytes = total > CACHE_MAX_BYTES;
     }
+    refreshCacheStats();
   }
   // 草稿按作战分开存：以前切换作战时输入框和附件原样留着，
   // 在 A 里写好的指令 / 附件会顺手发到 B 去。
@@ -1316,43 +2357,102 @@
   function sessionKnown(id) {
     return !!(id && (state.cache.has(id) || state.list.some((x) => x.id === id)));
   }
+  // 读取失败时的持久错误面板：原文件一字不改；可重试，也可先关闭后继续别的作战。
+  function hideLoadError() {
+    const box = $('loadError');
+    if (box) box.hidden = true;
+    try { window.__PRTSLoadError = null; } catch (_) { /* ignore */ }
+  }
+  function showLoadError(id, kind, detail) {
+    const box = $('loadError');
+    const title = $('loadErrorTitle'), text = $('loadErrorText');
+    if (title) title.textContent = kind === 'missing' ? '作战记录不存在或已被移动' : '作战记录读取失败';
+    if (text) {
+      const base = kind === 'missing'
+        ? '原文件未改动。可以重试读取，或从侧栏打开其他作战记录。'
+        : '原文件未被修改，PRTS 不会用空内容覆盖它。请检查文件是否被占用或损坏，然后重试。';
+      text.textContent = detail ? base + '（' + detail + '）' : base;
+    }
+    if (box) { box.hidden = false; box.dataset.sessionId = id || ''; box.dataset.kind = kind || 'read'; }
+    try { window.__PRTSLoadError = { id: id || '', kind: kind || 'read', detail: detail || '', at: Date.now() }; } catch (_) { /* ignore */ }
+    const retry = $('loadRetry'), dismiss = $('loadDismiss');
+    if (retry) retry.onclick = () => { hideLoadError(); openSession(id); };
+    if (dismiss) dismiss.onclick = () => hideLoadError();
+    if (retry) retry.focus();
+  }
   async function openSession(id) {
-    if (state.activeId === id) return;
+    if (state.activeId === id) return true;
     saveDraft();
     const seq = ++openSeq;
     let s = state.cache.get(id);
     if (!s) {
-      let loaded = null;
-      try { loaded = await api.sessions.load(id); } catch { loaded = null; }
-      if (seq !== openSeq) return;                    // 已经切到别的作战了
-      if (!loaded) {
-        // 未落盘的新会话可能被缓存淘汰过：按侧栏摘要重建一份可继续发送的空会话
-        const sum = state.list.find((x) => x.id === id);
-        if (!sum) { toast('作战记录读取失败'); return; }
-        loaded = {
-          id: sum.id, code: sum.code || newCode(), title: sum.title || '', cwd: sum.cwd || '',
-          sdkSessionId: null, createdAt: sum.createdAt || now(), updatedAt: sum.updatedAt || now(),
-          usage: normUsage(null), todos: [], items: [], permMode: state.config.permissionMode || 'default',
-          imported: !!sum.imported, _unsaved: true
-        };
+      let loaded = null, loadErr = null;
+      try { loaded = await api.sessions.load(id); } catch (e) { loadErr = e; }
+      if (seq !== openSeq) return false;               // 已经切到别的作战了
+      // 未落盘的新会话始终留在内存（trimCache 不会淘汰 _unsaved），不会走到这里。
+      // 因此读取抛错或文件不存在时绝不能按侧栏摘要捏一份空会话——那样一旦发送就会
+      // 把磁盘上原有的记录覆盖成空内容。保留原文件，给出可重试的错误面板。
+      if (loadErr || !loaded) {
+        const kind = loadErr ? 'read' : 'missing';
+        const detail = loadErr && loadErr.message ? String(loadErr.message).slice(0, 160) : '';
+        showLoadError(id, kind, detail);
+        toast(loadErr ? '作战记录读取失败，原文件未改动，请稍后重试' : '作战记录不存在或已被移动，原文件未改动');
+        return false;
       }
       s = loaded;
       s.usage = normUsage(s.usage);
+      // 加载后按完整记录增量校正侧栏摘要（头部截断时可能缺字段 / 旧字段）
+      const row = state.list.find((x) => x.id === id);
+      if (row) {
+        let corrected = false;
+        for (const k of ['code', 'title', 'cwd', 'createdAt', 'updatedAt', 'imported']) {
+          if (loaded[k] !== undefined && row[k] !== loaded[k]) { row[k] = loaded[k]; corrected = true; }
+        }
+        if (corrected) { try { window.__PRTSSummaryFixed = (window.__PRTSSummaryFixed || 0) + 1; } catch (_) { /* ignore */ } }
+      }
+      state.cache.set(id, s);
+    } else {
+      // 命中的放回末尾，淘汰时先挑最久没打开的非活动视图
+      state.cache.delete(id);
       state.cache.set(id, s);
     }
+    hideLoadError();
     state.activeId = id;
     trimCache();
-    renderAll();
+    // 先画侧栏选中、标题与状态栏这些轻量部分，把正文重建留到下一帧：
+    // 超长作战的 Markdown 重建要一两百毫秒，不能让切换的第一帧反馈等它。
+    renderList();
+    renderHead();
+    renderHud();
+    updateSaveState();
     loadDraft(id);
+    updateSaveState();
+    // 旧正文树先收起来（feedOwner 还是上一条作战），这一帧不要同时出现新选中和旧正文
+    captureReadMark();
+    if (anchorJob) anchorJob.stop();
+    hideBackBottom();
+    stashFeed();
+    feedOwner = null;
+    $('feed').replaceChildren();
+    $('empty').hidden = true;
+    await new Promise((resolve) => {
+      if (typeof requestAnimationFrame !== 'function') { setTimeout(resolve, 0); return; }
+      requestAnimationFrame(() => setTimeout(resolve, 0));
+      setTimeout(resolve, 64);                       // 窗口隐藏、rAF 被节流时兜底
+    });
+    if (seq !== openSeq) return false;                 // 等待期间又切到别的作战了
+    renderFeed();
     updateSaveState();
     const st = document.querySelector('.stage');
     st.classList.remove('swap'); void st.offsetWidth; st.classList.add('swap');
     $('input').focus();
+    return true;
   }
 
-  function startNew() {
+  function startNew(keepError) {
     const cur = active();
     if (cur && !cur.items.length && !state.runBySession.has(cur.id)) { $('input').focus(); return; }
+    if (!keepError) hideLoadError();
     saveDraft();
     ++openSeq;                                     // 作废还在路上的 openSession，否则它回来会把界面拽回旧作战
     const s = newSession();
@@ -1389,10 +2489,9 @@
     if (old) old._dead = true;                     // persist 的闭包里还攥着它，别再写盘
     state.cache.delete(id);
     state.sending.delete(id);
-    feedCache.delete(id);                          // 留着就是几 MB 的 DOM 白占内存
-    winStart.delete(id);
-    window.PRTSText.forget(id);                    // 拼文本用的那份也一起丢掉
+    clearDerivedCache(id);                         // 缓存片 / 滚动窗口 / 阅读位置 / 拼文本一起丢掉
     drafts.delete(id);
+    refreshCacheStats();
     state.list = state.list.filter((x) => x.id !== id);
     if (state.activeId === id) {
       state.activeId = null;
@@ -1409,11 +2508,18 @@
   // 每条会话的写入状态：rev 只在主进程确认落盘后才推进；同一时刻只允许一个在途写入，
   // 期间的新改动合并到最新脏快照里，等这次回包后再写。
   const writers = new Map();       // sid -> { rev, inflight, dirty, retryTimer, status }
+  // B2：保存调度/序列化/补丁体积/全量回退原因/磁盘确认耗时，供性能面板读取（不记正文/路径）
+  const savePerf = { serializeMs: 0, patchBytes: 0, writeMs: 0, lastMode: '', lastFullReason: '', fullFallbacks: 0, lastAt: 0 };
+  try { window.__PRTSSavePerf = savePerf; } catch (_) { /* ignore */ }
+  function utf8Bytes(str) {
+    try { return typeof Blob === 'function' ? new Blob([str]).size : String(str).length * 2; } catch (_) { return String(str).length * 2; }
+  }
   function writerOf(id) {
     let w = writers.get(id);
-    if (!w) { w = { rev: null, inflight: false, dirty: false, retryTimer: 0, status: '', failNotifiedAt: 0 }; writers.set(id, w); }
+    if (!w) { w = { rev: null, inflight: false, dirty: false, retryTimer: 0, status: '', failNotifiedAt: 0, lastError: '' }; writers.set(id, w); }
     return w;
   }
+  let lastSaveAnnounced = '';
   function updateSaveState() {
     const el = $('saveState');
     if (!el) return;
@@ -1421,13 +2527,30 @@
     const w = s && writers.get(s.id);
     let t = '', cls = '';
     if (w && w.inflight) { t = '保存中…'; cls = 'busy'; }
-    else if (w && w.status === 'failed') { t = '保存失败，将重试'; cls = 'fail'; }
+    else if (w && w.status === 'failed') { t = '保存失败'; cls = 'fail'; }
     else if (w && (w.dirty || saveTimers.has(s.id) || idleSaves.has(s.id))) { t = '待保存'; cls = 'wait'; }
     else if (w && w.status === 'ok') { t = '已保存'; cls = 'ok'; }
-    if (el.textContent !== t) el.textContent = t;
-    const full = 'vf-save' + (cls ? ' ' + cls : '');
+    const txt = el.querySelector('.ss-text');
+    if (txt) { if (txt.textContent !== t) txt.textContent = t; }
+    else if (el.textContent !== t) el.textContent = t;
+    const full = 'save-state' + (cls ? ' ' + cls : '');
     if (el.className !== full) el.className = full;
     el.hidden = !t;
+    const retry = el.querySelector('.ss-retry');
+    if (retry) retry.hidden = cls !== 'fail';
+    const reason = el.querySelector('.ss-reason');
+    if (reason) reason.hidden = !(cls === 'fail');
+    el.title = cls === 'fail' ? ('保存失败：' + ((w && w.lastError) || '未知原因')) : '';
+    const key = s ? s.id : '';
+    if (cls === 'fail' && lastSaveAnnounced !== 'fail:' + key) {
+      lastSaveAnnounced = 'fail:' + key;
+      srSay('作战记录保存失败，将自动重试：' + ((w && w.lastError) || '请检查磁盘空间'));
+    } else if (cls === 'ok' && lastSaveAnnounced === 'fail:' + key) {
+      lastSaveAnnounced = 'ok:' + key;
+      srSay('作战记录已恢复保存');
+    } else if (cls === 'ok' && lastSaveAnnounced.indexOf('fail:') === 0) {
+      lastSaveAnnounced = 'ok:' + key;
+    }
   }
 
   function persist(s, immediate) {
@@ -1470,11 +2593,12 @@
     }
     const doSave = () => {
       saveTimers.delete(s.id);
-      clearDeadline();
+      if (idleSaves.has(s.id)) return;             // 已有一次空闲提交排队，不重复安排
       // 长作战一次保存要整份序列化再跨进程送过去（几 MB），压在流式输出中间就是
       // 每两秒一顿的「一卡一卡」。所以等到浏览器空闲再动手。
       const run = () => {
         idleSaves.delete(s.id);
+        // 截止定时器保留到真正开始写入这一刻才清，避免繁忙路径把 10 秒上限悄悄推到 12 秒
         clearDeadline();
         kickWriter(s);
       };
@@ -1512,22 +2636,39 @@
       while (true) {
         if (s._dead || !state.cache.has(s.id)) { w.dirty = false; break; }
         w.dirty = false;
+        const tSer = performance.now();
         const r = window.PRTSText.sessionText(s);
-        if (!r) { w.status = 'failed'; w.dirty = true; break; }
+        savePerf.serializeMs = +(performance.now() - tSer).toFixed(2);
+        if (!r) { w.status = 'failed'; w.dirty = true; w.lastError = '序列化会话失败'; break; }
         let res;
+        const usePatch = !!(w.rev && r.from > 0);
+        if (!usePatch) savePerf.lastFullReason = !w.rev ? 'first-save' : 'prefix-changed';
+        const tWrite = performance.now();
         try {
-          if (w.rev && r.from > 0) {
-            res = await api.sessions.savePatch(s.id, w.rev, r.base, r.headLen, r.from, r.anchor, r.text.slice(0, r.headLen), r.text.slice(r.from));
+          if (usePatch) {
+            // 4.2.34：PRTSText 直接给出头部与变化尾部，不再为一次增量保存拼出整份 10 MB 文本
+            const prefix = r.head != null ? r.head : r.text.slice(0, r.headLen);
+            const tail = r.tail != null ? r.tail : r.text.slice(r.from);
+            savePerf.patchBytes = utf8Bytes(prefix) + utf8Bytes(tail);
+            savePerf.lastMode = 'patch';
+            res = await api.sessions.savePatch(s.id, w.rev, r.base, r.headLen, r.from, r.anchor, prefix, tail);
           } else {
-            res = await api.sessions.save(r.text, w.rev ? { baseRev: w.rev } : {});
+            const fullText = r.text;
+            savePerf.patchBytes = utf8Bytes(fullText);
+            savePerf.lastMode = 'full';
+            res = await api.sessions.save(fullText, w.rev ? { baseRev: w.rev } : {});
           }
         } catch (e) {
           res = { ok: false, error: String((e && e.message) || e) };
         }
+        savePerf.writeMs = +(performance.now() - tWrite).toFixed(2);
+        savePerf.lastAt = Date.now();
+        tele.save = +(savePerf.serializeMs + savePerf.writeMs).toFixed(1);
         if (res === true) res = { ok: true };
         if (res && res.ok === true) {
           if (res.rev) w.rev = res.rev;
           w.status = 'ok';
+          w.lastError = '';
           s._unsaved = false;
           w.failNotifiedAt = 0;
           if (!w.dirty) break;
@@ -1537,6 +2678,8 @@
           // 缓存缺失或修订号过期：以主进程返回的修订号为准，丢掉本地序列化缓存整份重发最新快照。
           // 全量保存也会遇到修订号冲突（本地缓存刚被淘汰、期间别处推进了修订号），同样对齐后重发。
           fullRetried++;
+          savePerf.fullFallbacks++;
+          savePerf.lastFullReason = res.needFull ? 'needFull' : 'conflict';
           if (res.conflict && res.rev) w.rev = res.rev;
           window.PRTSText.forget(s.id);
           continue;
@@ -1544,6 +2687,7 @@
         // 失败：不推进修订号，保留脏快照等待重试
         w.status = 'failed';
         w.dirty = true;
+        w.lastError = String((res && (res.error || res.message)) || (res && res.conflict ? '修订号冲突' : '写入未确认'));
         window.PRTSText.forget(s.id);
         if (!w.failNotifiedAt || Date.now() - w.failNotifiedAt > 20000) {
           w.failNotifiedAt = Date.now();
@@ -1634,6 +2778,7 @@
     const rawText = $('input').value;
     const sig = rawText + '\u0000' + files.join('\u0001');
     state.sending.add(sid);
+    updateRunPhase();
     try {
       // 缺部署区域：先选目录；目录不存在：只展示建议，不自动改写
       if (!s.cwd) {
@@ -1694,7 +2839,11 @@
       scrollBottom();
 
       const runId = uid();
-      const run = { id: runId, sid: s.id, ai, byIndex: new Map(), tools: new Map(), msgMaps: new Map(), finalizedMsgs: new Set(), started: now(), ctxSeen: 0, finished: false, stopping: false };
+      const runAt = performance.now();
+      const run = { id: runId, sid: s.id, ai, byIndex: new Map(), tools: new Map(), started: now(), ctxSeen: 0, finished: false, stopping: false, sendAt: runAt, firstChunk: 0 };
+      STREAM.createState(run);
+      updateStreamDiag(run);
+      tele.sendAt = runAt; tele.firstChunk = false; tele.networkWait = null; tele.toolRun = null; tele.toolStart = 0;
       state.runs.set(runId, run);
       state.runBySession.set(s.id, runId);
       upsertListEntry(s);
@@ -1779,6 +2928,8 @@
       }
     } finally {
       state.sending.delete(sid);
+      updateRunPhase();
+      syncFeedLive();
     }
   }
 
@@ -1819,6 +2970,7 @@
     ev = ev || {};
     const ai = run.ai;
     ai.live = false;
+    updateStreamDiag(run);
     const seal = (b) => {
       if (!b || b.type !== 'tool') return;
       if (b.status === 'run' || b.status === 'wait') {
@@ -1850,7 +3002,14 @@
     persist(s, true);
     upsertListEntry(s);
     renderRunState();
-    if (s.id === state.activeId) { renderHead(); renderHud(); pinBottom(); }
+    updateRunPhase();
+    updateHudBadge();
+    syncFeedLive();
+    if (s.id === state.activeId) {
+      renderHead(); renderHud();
+      if (followBottom) pinBottom();
+      else showBackBottom('有新回复 · 回到底部');
+    }
     if (!state.runs.size) setLink(hardFail || aborted ? 'err' : 'ok');
     else if (hardFail) setLink('err');
     if (document.hidden || s.id !== state.activeId) toast('OP ' + s.code + ' 作战结束');
@@ -1877,9 +3036,10 @@
         return;
       }
       enqueueRequest(ev, run);
+      updateRunPhase(); updateHudBadge();
       return;
     }
-    if (ev.type === 'request-cancel') { cancelRequest(ev.runId, ev.reqId); return; }
+    if (ev.type === 'request-cancel') { cancelRequest(ev.runId, ev.reqId); updateRunPhase(); updateHudBadge(); return; }
     if (!run || run.finished) return;
     if (ev.type === 'zone') return;                    // 旧版自动跟随事件：现在只经用户确认迁移
     const s = state.cache.get(run.sid);
@@ -1924,23 +3084,12 @@
   }
 
   function blockByToolId(run, id) { return run.tools.get(id); }
-  // 流式块按「消息 ID + 内容块索引」对齐：同一轮多条消息互不干扰，
-  // 最终 assistant 消息到达时原地覆盖对应块，而不是按出现次数去猜。
-  function streamMap(run, msgId) {
-    if (!run.msgMaps) run.msgMaps = new Map();
-    const key = msgId || '';
-    let m = run.msgMaps.get(key);
-    if (!m) {
-      m = new Map();
-      run.msgMaps.set(key, m);
-      if (run.msgMaps.size > 30) { const first = run.msgMaps.keys().next().value; run.msgMaps.delete(first); }
-    }
-    return m;
+  // 脱敏诊断只暴露事件类型 / 匿名消息编号 / 索引 / 类型 / 长度 / 原因（见 sdk-stream.js）
+  function updateStreamDiag(run) {
+    try { window.__PRTSStreamDiag = STREAM.getDiagnostics(run); } catch (_) { /* ignore */ }
   }
-  function markStream(b, msgId, index) {
-    if (!b) return;
-    try { Object.defineProperty(b, '_stream', { value: { msgId: msgId || '', index }, writable: true, enumerable: false, configurable: true }); } catch { /* ignore */ }
-    touchBlock(b);
+  function logStreamDiag(run) {
+    try { sysLog('[sdk-diag] ' + STREAM.formatDiagnostics(run, 1)); } catch (_) { /* ignore */ }
   }
 
   function handleSdk(run, s, m) {
@@ -1980,122 +3129,64 @@
       case 'stream_event': {
         if (m.parent_tool_use_id) return;
         if (run.finished) return;
-        const e = m.event || {};
-        if (e.type === 'message_start') {
-          run.streamingMsgId = (e.message && e.message.id) || '';
-          streamMap(run, run.streamingMsgId).clear();
+        const res = STREAM.handleStreamEvent(run, m, ai, { now });
+        if (res.skipped) {
+          if (/^duplicate/.test(res.skipped)) { updateStreamDiag(run); logStreamDiag(run); }
           return;
         }
-        if (e.type === 'content_block_start') {
-          const cb = e.content_block || {};
-          const msgId = run.streamingMsgId || '';
-          const map = streamMap(run, msgId);
-          if (map.has(e.index)) return;
-          let b = null;
-          if (cb.type === 'text') b = { type: 'text', text: cb.text || '' };
-          else if (cb.type === 'thinking') b = { type: 'thinking', text: cb.thinking || '' };
-          else if (cb.type === 'tool_use' || cb.type === 'server_tool_use') {
-            b = { type: 'tool', id: cb.id, name: cb.name, status: 'run', partial: '', t0: now() };
-            run.tools.set(cb.id, b);
-          }
-          if (b) {
-            markStream(b, msgId, e.index);
-            map.set(e.index, b);
-            ai.blocks.push(b);
-            markDirty(s, ai);
-            if (UNIT_TOOL.has(b.name)) refreshUnits(s);
-            if (s.id === state.activeId) renderHud();
-          }
-          return;
+        if (res.startedText && !run.firstChunk) {
+          run.firstChunk = performance.now();
+          tele.firstChunk = true;
+          tele.networkWait = +Math.max(0, run.firstChunk - (run.sendAt || tele.sendAt || run.firstChunk)).toFixed(1);
         }
-        if (e.type === 'content_block_delta') {
-          const map = streamMap(run, run.streamingMsgId || '');
-          const b = map.get(e.index);
-          const d = e.delta || {};
-          if (!b) return;
-          if (d.type === 'text_delta') b.text = (b.text || '') + (d.text || '');
-          else if (d.type === 'thinking_delta') b.text = (b.text || '') + (d.thinking || '');
-          else if (d.type === 'input_json_delta') b.partial = (b.partial || '') + (d.partial_json || '');
-          else return;
-          touchBlock(b);
+        if (res.added.length || res.changed.length) {
           markDirty(s, ai);
-          persist(s);
-          if (b.type === 'tool') refreshUnits(s);
-          return;
+          if (res.added.length) {
+            if (s.id === state.activeId) renderHud();
+            if (res.toolBlocks && res.toolBlocks.some((b) => UNIT_TOOL.has(b.name))) refreshUnits(s);
+          }
+          if (res.changed.length) persist(s);
         }
         return;
       }
       case 'assistant': {
-        const content = (m.message && m.message.content) || [];
-        if (!Array.isArray(content)) return;
-        if (m.parent_tool_use_id) {
-          // 子干员（Task）的工具调用挂到父级下
-          const parent = blockByToolId(run, m.parent_tool_use_id);
-          if (!parent) return;
-          parent.children = parent.children || [];
-          for (const c of content) {
-            if (c.type === 'tool_use') {
-              const b = { type: 'tool', id: c.id, name: c.name, input: c.input, status: 'run', t0: now() };
-              parent.children.push(b);
-              run.tools.set(c.id, b);
-            }
+        const res = STREAM.handleAssistant(run, m, ai, { now });
+        if (res.skipped) {
+          if (res.skipped === 'duplicate-uuid' || res.skipped === 'duplicate-ref') {
+            updateStreamDiag(run);
+            logStreamDiag(run);
+            return;
           }
-          markDirty(s, ai);
-          refreshUnits(s);
-          return;
-        }
-        const msgId = (m.message && m.message.id) || run.streamingMsgId || '';
-        const map = msgId ? streamMap(run, msgId) : new Map();
-        if (!run.finalizedMsgs) run.finalizedMsgs = new Set();
-        const dup = !!msgId && run.finalizedMsgs.has(msgId);
-        for (let i = 0; i < content.length; i++) {
-          const c = content[i];
-          if (!c || typeof c !== 'object') continue;
-          if (c.type === 'tool_use' || c.type === 'server_tool_use') {
-            let b = blockByToolId(run, c.id);
-            if (!b) {
-              const sb = map.get(i);
-              if (sb && sb.type === 'tool') b = sb;
-              else { b = { type: 'tool', id: c.id, name: c.name, status: 'run', t0: now() }; ai.blocks.push(b); markStream(b, msgId, i); }
-              map.set(i, b);
-              run.tools.set(c.id, b);
-            }
-            b.input = c.input;
-            delete b.partial;
-            touchBlock(b);
-            if (UNIT_TOOL.has(c.name)) refreshUnits(s);
-            if (c.name === 'TodoWrite' && c.input && Array.isArray(c.input.todos)) {
-              s.todos = c.input.todos;
+          if (res.skipped === 'empty-content') {
+            const u0 = m.message && m.message.usage;
+            if (u0 && applyContextUsage(s, u0)) {
+              run.ctxSeen = (run.ctxSeen || 0) + 1;
               if (s.id === state.activeId) renderHud();
             }
-          } else if (c.type === 'text') {
-            let b = map.get(i);
-            if (!b || b.type !== 'text') {
-              if (dup) continue;
-              b = { type: 'text', text: c.text || '' };
-              ai.blocks.push(b);
-              map.set(i, b);
-              markStream(b, msgId, i);
-            } else if (b.text !== (c.text || '')) {
-              b.text = c.text || '';
-              touchBlock(b);
-            }
-          } else if (c.type === 'thinking') {
-            let b = map.get(i);
-            if (!b || b.type !== 'thinking') {
-              if (dup) continue;
-              b = { type: 'thinking', text: c.thinking || '' };
-              ai.blocks.push(b);
-              map.set(i, b);
-              markStream(b, msgId, i);
-            } else if (b.text !== (c.thinking || '')) {
-              b.text = c.thinking || '';
-              touchBlock(b);
-            }
+            markDirty(s, ai);
+            persist(s);
+          }
+          updateStreamDiag(run);
+          return;
+        }
+        if (res.parent) {
+          // 子干员（Task）的工具调用挂到父级下
+          const unitParent = UNIT_TOOL.has(res.parent.name);
+          if (unitParent) {
+            for (const b of res.tools || []) unitChild.add(b);
+            refreshUnits(s);
+          }
+          markDirty(s, ai);
+          updateStreamDiag(run);
+          return;
+        }
+        for (const b of res.tools || []) {
+          if (b.name === 'TodoWrite' && b.input && Array.isArray(b.input.todos)) {
+            s.todos = b.input.todos;
+            if (s.id === state.activeId) renderHud();
           }
         }
-        if (msgId) run.finalizedMsgs.add(msgId);
-        if (run.streamingMsgId === msgId) run.streamingMsgId = '';
+        if ((res.tools || []).some((b) => UNIT_TOOL.has(b.name))) refreshUnits(s);
         const u = m.message && m.message.usage;
         if (u && applyContextUsage(s, u)) {
           run.ctxSeen = (run.ctxSeen || 0) + 1;   // 这一轮拿到过逐条用量，result 的累积值就不要了
@@ -2103,11 +3194,14 @@
         }
         markDirty(s, ai);
         persist(s);
+        updateStreamDiag(run);
         return;
       }
       case 'user': {
+        STREAM.noteUserEvent(run, m);
         const content = (m.message && m.message.content) || [];
         if (!Array.isArray(content)) return;
+        let unitTouched = false;
         for (const c of content) {
           if (!c || c.type !== 'tool_result') continue;
           const b = blockByToolId(run, c.tool_use_id);
@@ -2117,15 +3211,20 @@
           b.result = trunc(resultText(c.content), 32000);
           b.status = c.is_error ? 'err' : 'ok';
           b.t1 = now();
+          if (b.t0) tele.toolRun = Math.max(0, Math.round(Number(b.t1) - Number(b.t0)));
           touchBlock(b);
           if (c.is_error && /驳回|denied|reject/i.test(b.result)) b.denied = true;
+          if (UNIT_TOOL.has(b.name) || unitChild.has(b)) unitTouched = true;
         }
         markDirty(s, ai);
-        refreshUnits(s);
+        if (unitTouched) refreshUnits(s);
         persist(s, true);
         return;
       }
       case 'result': {
+        const res = STREAM.handleResult(run, m, ai, { now, aborted: !!run.stopping });
+        updateStreamDiag(run);
+        if (res.skipped) { logStreamDiag(run); return; }
         s.usage = normUsage(s.usage);
         const u = m.usage || {};
         // 累计（作战消耗那张卡）用：整条会话总共送进去多少
@@ -2145,6 +3244,7 @@
           applyContextUsage(s, u) || applyContextUsage(s, (m.modelUsage && Object.values(m.modelUsage)[0]) || null);
         }
         ai.result = { isError: !!m.is_error, subtype: m.subtype, ms: m.duration_ms, turns: m.num_turns };
+        if (res.fallback || res.missing) logStreamDiag(run);
         if (m.is_error && m.subtype !== 'success') {
           appendItem(s, { kind: 'error', text: '作战未能完成（' + m.subtype + '）', detail: (m.errors || []).join('\n') || m.result || '' });
           setLink('err');
@@ -2182,11 +3282,15 @@
 
   // ---------------- 权限申请 / 提问 ----------------
   let dialogReturnFocus = null;
+  let srLastText = '', srLastAt = 0;
   function srSay(text) {
     const el = $('srLive');
     if (!el || !text) return;
+    const nowT = performance.now();
+    if (text === srLastText && nowT - srLastAt < 1500) return;
+    srLastText = text; srLastAt = nowT;
     el.textContent = '';
-    setTimeout(() => { el.textContent = text; }, 30);
+    setTimeout(() => { if ($('srLive') === el) el.textContent = text; }, 30);
   }
   function restoreDialogFocus() {
     const el = dialogReturnFocus;
@@ -2209,20 +3313,23 @@
     }
     if (state.reqQueue.some((r) => r.runId === ev.runId && r.reqId === ev.reqId)) return;
     const b = run.tools.get && [...run.tools.values()].reverse().find((x) => x.name === ev.toolName && x.status === 'run');
-    if (b) { b.status = 'wait'; const s = state.cache.get(run.sid); if (s) { markDirty(s, run.ai); refreshUnits(s); } }
+    if (b) { b.status = 'wait'; const s = state.cache.get(run.sid); if (s) { markDirty(s, run.ai); if (UNIT_TOOL.has(b.name) || unitChild.has(b)) refreshUnits(s); } }
     state.reqQueue.push(ev);
+    updateRunPhase(); updateHudBadge();
     if (state.reqQueue.length === 1) showRequest();
   }
   function cancelRequest(runId, reqId) {
     const i = state.reqQueue.findIndex((r) => r.runId === runId && r.reqId === reqId);
     if (i < 0) return;
     state.reqQueue.splice(i, 1);
+    updateRunPhase(); updateHudBadge();
     if (i === 0) { $('reqLayer').hidden = true; restoreDialogFocus(); if (state.reqQueue.length) setTimeout(showRequest, 120); }
   }
   function dropRequest(req) {
     req._done = true;
     const i = state.reqQueue.indexOf(req);
     if (i >= 0) state.reqQueue.splice(i, 1);
+    updateRunPhase(); updateHudBadge();
     $('reqLayer').hidden = true;
     if (!state.reqQueue.length) restoreDialogFocus();
     if (state.reqQueue.length) setTimeout(showRequest, 120);
@@ -2253,7 +3360,7 @@
     const run = state.runs.get(req.runId);
     if (run) {
       const b = [...run.tools.values()].reverse().find((x) => x.name === req.toolName && x.status === 'wait');
-      if (b) { b.status = 'run'; const s = state.cache.get(run.sid); if (s) { markDirty(s, run.ai); refreshUnits(s); } }
+      if (b) { b.status = 'run'; const s = state.cache.get(run.sid); if (s) { markDirty(s, run.ai); if (UNIT_TOOL.has(b.name) || unitChild.has(b)) refreshUnits(s); } }
     }
     dropRequest(req);
     return true;
@@ -2338,7 +3445,7 @@
   }
 
   // ---------------- 设置 ----------------
-  const SIMPLE = ['fastModel', 'maxThinkingTokens', 'contextWindow', 'permissionMode', 'defaultCwd', 'gitBashPath', 'systemAppend', 'fx', 'theme', 'scheme', 'glass', 'closeAction', 'memoryScope'];
+  const SIMPLE = ['fastModel', 'maxThinkingTokens', 'contextWindow', 'permissionMode', 'defaultCwd', 'gitBashPath', 'systemAppend', 'fx', 'reading', 'theme', 'scheme', 'glass', 'closeAction', 'memoryScope'];
   const MEM_SCOPES = ['all', 'preferences', 'off'];
   function renderConfigStatus() {
     const cs = (state.config && state.config.configStatus) || {};
@@ -2367,6 +3474,7 @@
     f.elements.gpuCompat.checked = c.gpuCompat === true;
     f.elements.bootAnimation.checked = !!c.bootAnimation;
     f.elements.fx.value = ['off', 'normal', 'lite'].includes(c.fx) ? c.fx : 'full';
+    if (f.elements.reading) f.elements.reading.value = c.reading === 'comfortable' ? 'comfortable' : 'standard';
     f.elements.theme.value = c.theme === 'dark' ? 'dark' : 'light';
     f.elements.scheme.value = ['crimson', 'abyss', 'mono'].includes(c.scheme) ? c.scheme : 'amber';
     f.elements.glass.value = ['solid', 'fluid', 'liquid'].includes(c.glass) ? c.glass : 'fluid';
@@ -2705,19 +3813,24 @@
   function renderModelBtn() {
     const cur = currentSel();
     const name = $('modelName'), prov = $('modelProv'), dot = $('modelDot');
+    let fullModel = '';
     if (!cur) {
-      name.textContent = state.config.providers && state.config.providers.length ? '选择模型' : '添加 API';
+      fullModel = state.config.providers && state.config.providers.length ? '选择模型' : '添加 API';
+      name.textContent = fullModel;
       prov.textContent = 'Model';
       dot.style.setProperty('--c', '#77766f');
     } else if (cur.missing) {
-      name.textContent = '链路已失效';
+      fullModel = '链路已失效';
+      name.textContent = fullModel;
       prov.textContent = '请重新选择';
       dot.style.setProperty('--c', '#c25b4e');
     } else {
-      name.textContent = cur.id ? (cur.m ? cur.m.display : MDL.pretty(cur.id)) : '默认模型';
+      fullModel = cur.id ? (cur.m ? cur.m.display : MDL.pretty(cur.id)) : '默认模型';
+      name.textContent = midEllipsis(fullModel, 22);
       prov.textContent = cur.p.name;
       dot.style.setProperty('--c', MDL.family(cur.id || 'claude').color);
     }
+    name.title = fullModel;
     const ef = currentEffort();
     const efMeta = MDL.EFFORTS.find((x) => x[0] === ef);
     const effEl = $('modelEff');
@@ -2725,7 +3838,11 @@
     effEl.textContent = efMeta ? efMeta[1] : '';
     effEl.dataset.v = ef;
     $('modelBtn').title = cur && cur.id ? cur.id + '  @ ' + cur.p.name + '（Ctrl+M 切换）' : '选择模型（Ctrl+M）';
-    if ($('hudModel')) $('hudModel').textContent = '模型：' + (cur ? (cur.id ? (cur.m ? cur.m.display : MDL.pretty(cur.id)) : '默认') : '未选择');
+    if ($('hudModel')) {
+      const hv = cur ? (cur.id ? (cur.m ? cur.m.display : MDL.pretty(cur.id)) : '默认') : '未选择';
+      $('hudModel').textContent = '模型：' + midEllipsis(hv, 24);
+      $('hudModel').title = hv;
+    }
     // 换模型 = 换干员：职业徽记跟着内核家族走
     const sNow = active();
     if (sNow && $('opClass')) renderOperatorBadge(sNow);
@@ -2767,7 +3884,30 @@
     const meta = MDL.EFFORTS.find((x) => x[0] === v);
     toast('推理强度：' + meta[1]);
   }
-  let popItems = [], popIdx = 0;
+  let popItems = [], popIdx = 0, popHotEl = null, mdlLastSig = '';
+  const modelIdxCache = { src: null, list: [] };
+  function modelIndex() {
+    const provs = state.config.providers || [];
+    if (modelIdxCache.src === provs) return modelIdxCache.list;
+    const list = provs.map((p) => ({
+      p,
+      nameL: String(p.name || '').toLowerCase(),
+      name: p.name || '',
+      vendor: p.vendor || '',
+      hasModels: (p.models || []).length > 0,
+      error: p.error,
+      models: (p.models || []).map((m) => ({
+        m,
+        id: String(m.id || ''),
+        idL: String(m.id || '').toLowerCase(),
+        disp: m.display || MDL.pretty(m.id),
+        dispL: String(m.display || '').toLowerCase()
+      }))
+    }));
+    modelIdxCache.src = provs;
+    modelIdxCache.list = list;
+    return list;
+  }
   // ---------------- 部署区域选择器 ----------------
   const ZONE_KEY = 'prts.recentZones';
   const ZONE_HIDE_KEY = 'prts.hiddenZones';
@@ -2800,8 +3940,11 @@
     const s = active();
     const cwd = s && s.cwd;
     const locked = !!(s && s.sdkSessionId);
-    $('zoneName').textContent = cwd ? baseName(cwd) : '选择文件夹';
-    $('zoneSub').textContent = cwd ? cwd : 'Working folder';
+    const zfull = cwd ? baseName(cwd) : '选择文件夹';
+    $('zoneName').textContent = midEllipsis(zfull, 20);
+    $('zoneName').title = zfull;
+    $('zoneSub').textContent = cwd ? midEllipsis(cwd, 36) : 'Working folder';
+    $('zoneSub').title = cwd || '';
     $('zoneBtn').title = (cwd ? '部署区域：' + cwd : '选择部署区域') + '（Ctrl+O）';
     $('zoneBtn').classList.toggle('unset', !cwd);
     $('zoneLock').hidden = !locked;
@@ -3050,7 +4193,7 @@
     $('mdlWrap').classList.add('open');
     $('modelSearch').value = '';
     renderEffort();
-    renderModelList();
+    renderModelList(true);
     setTimeout(() => $('modelSearch').focus(), 20);
   }
   function closeModelPop() {
@@ -3058,54 +4201,88 @@
     $('modelBtn').setAttribute('aria-expanded', 'false');
     $('mdlWrap').classList.remove('open');
   }
-  function renderModelList() {
+  function renderModelList(force) {
     const q = $('modelSearch').value.trim().toLowerCase();
     const cur = currentSel();
     const list = $('modelList');
-    list.innerHTML = '';
-    popItems = [];
-    let total = 0;
-    for (const p of state.config.providers) {
-      const models = (p.models || []).filter((m) => !q || m.id.toLowerCase().includes(q) || (m.display || '').toLowerCase().includes(q) || p.name.toLowerCase().includes(q));
-      const g = document.createElement('div');
-      g.className = 'mp-group';
-      g.innerHTML = '<div class="mp-gh"><i></i><b></b><span></span></div>';
-      g.querySelector('b').textContent = p.name;
-      g.querySelector('span').textContent = (p.vendor || '') + '　' + (p.models || []).length + ' 个';
-      list.appendChild(g);
-      if (!(p.models || []).length) {
-        const e = document.createElement('div');
-        e.className = 'mp-none';
-        e.innerHTML = p.error ? '侦测失败，可在「管理 API」里手动添加模型' : '尚未获取模型，点下方「重新侦测」';
-        g.appendChild(e);
-        continue;
-      }
-      if (!models.length) { g.remove(); continue; }
-      for (const m of models) {
-        total++;
-        const fam = MDL.family(m.id);
-        const it = document.createElement('button');
-        it.type = 'button';
-        it.className = 'mp-item' + (cur && cur.p.id === p.id && cur.id === m.id ? ' cur' : '');
-        it.style.setProperty('--c', fam.color);
-        it.innerHTML = '<i class="mp-fam"></i><span class="mp-n"></span><span class="mp-id"></span>' +
-          '<span class="mp-tag ' + (MDL.compat(m.id) === 'native' ? 'nat' : 'rel') + '">' + (MDL.compat(m.id) === 'native' ? '原生' : '需中转转换') + '</span>';
-        it.querySelector('.mp-n').textContent = m.display || MDL.pretty(m.id);
-        it.querySelector('.mp-id').textContent = m.id;
-        it.title = fam.name + '  ' + m.id + (MDL.compat(m.id) === 'native' ? '' : '\nPRTS 内核使用 Claude 协议，非 Claude 模型需要中转支持 Claude 格式转换');
-        it.addEventListener('click', () => pickModel(p.id, m.id));
-        it.addEventListener('mousemove', () => { popIdx = popItems.indexOf(it); markPop(); });
-        g.appendChild(it);
-        popItems.push(it);
+    const groups = [];
+    const keys = [];
+    for (const g of modelIndex()) {
+      const matched = !q ? g.models : g.models.filter((m) => m.idL.includes(q) || m.dispL.includes(q) || g.nameL.includes(q));
+      if (!g.hasModels) {
+        groups.push({ g, matched: null });
+        keys.push('E:' + g.name);
+      } else if (matched.length) {
+        groups.push({ g, matched });
+        keys.push(g.name + ':' + matched.map((m) => m.id).join(','));
       }
     }
+    const sig = q + '\u0001' + (cur ? cur.p.id + '/' + cur.id : '') + '\u0001' + keys.join('\u0002');
+    if (!force && sig === mdlLastSig) { return; }
+    mdlLastSig = sig;
+    // 一次拼成 HTML 再交给解析器：500 条模型逐条 createElement + 绑监听要 100ms+
+    // （正好卡在搜索框输入上），拼串 + 事件委托后同步开销降到十几毫秒。
+    bindModelListOnce();
+    popItems = [];
+    popMeta = [];
+    popHotEl = null;
+    let total = 0;
+    let html = '';
+    for (const grp of groups) {
+      const p = grp.g.p;
+      html += '<div class="mp-group"><div class="mp-gh"><i></i><b>' + esc(p.name) + '</b><span>' +
+        esc((p.vendor || '') + '　' + (p.models || []).length + ' 个') + '</span></div>';
+      if (!grp.g.hasModels) {
+        html += '<div class="mp-none">' + (p.error ? '侦测失败，可在「管理 API」里手动添加模型' : '尚未获取模型，点下方「重新侦测」') + '</div></div>';
+        continue;
+      }
+      for (const entry of grp.matched) {
+        const m = entry.m;
+        const idxNow = total++;
+        const fam = MDL.family(m.id);
+        const native = MDL.compat(m.id) === 'native';
+        const title = fam.name + '  ' + entry.id + (native ? '' : String.fromCharCode(10) + 'PRTS 内核使用 Claude 协议，非 Claude 模型需要中转支持 Claude 格式转换');
+        html += '<button type="button" class="mp-item' + (cur && cur.p.id === p.id && cur.id === m.id ? ' cur' : '') +
+          '" style="--c:' + esc(fam.color) + '" data-pi="' + idxNow + '" title="' + esc(title) + '">' +
+          '<i class="mp-fam"></i><span class="mp-n">' + esc(entry.disp) + '</span><span class="mp-id">' + esc(entry.id) + '</span>' +
+          '<span class="mp-tag ' + (native ? 'nat' : 'rel') + '">' + (native ? '原生' : '需中转转换') + '</span></button>';
+        popMeta.push({ p, m });
+      }
+      html += '</div>';
+    }
+    list.innerHTML = html;
+    if (total) popItems = Array.from(list.querySelectorAll('.mp-item'));
     $('modelCount').textContent = total + ' 个模型';
     popIdx = Math.max(0, popItems.findIndex((x) => x.classList.contains('cur')));
     markPop(true);
   }
+  let mdlBound = false;
+  let popMeta = [];
+  function bindModelListOnce() {
+    if (mdlBound) return;
+    mdlBound = true;
+    const list = $('modelList');
+    list.addEventListener('click', (e) => {
+      const it = e.target && e.target.closest ? e.target.closest('.mp-item') : null;
+      if (!it) return;
+      const ref = popMeta[+it.dataset.pi];
+      if (ref) pickModel(ref.p.id, ref.m.id);
+    });
+    list.addEventListener('mousemove', (e) => {
+      const it = e.target && e.target.closest ? e.target.closest('.mp-item') : null;
+      if (!it) return;
+      const idx = +it.dataset.pi;
+      if (idx === popIdx) return;
+      popIdx = idx;
+      markPop();
+    });
+  }
   function markPop(scroll) {
-    popItems.forEach((x, i) => x.classList.toggle('hot', i === popIdx));
-    if (scroll && popItems[popIdx]) popItems[popIdx].scrollIntoView({ block: 'nearest' });
+    const next = popItems[popIdx] || null;
+    if (popHotEl && popHotEl !== next) popHotEl.classList.remove('hot');
+    if (next && next !== popHotEl) next.classList.add('hot');
+    popHotEl = next;
+    if (scroll && next) next.scrollIntoView({ block: 'nearest' });
   }
   async function pickModel(providerId, model) {
     const sel = { providerId, model };
@@ -3124,10 +4301,77 @@
   }
 
   // ---------------- 输入区 ----------------
+  // B3：同帧多次 autosize 合并到一次测量；只在缩小/首次/宽度变化时才折叠回 auto，
+  // 高度没变不写回，避免每次按键都「写 height → 读 scrollHeight → 写 height」两次强制布局。
+  let autoLastH = -1, autoLastLen = -1, autoWidth = -1, autoLastCap = -1, lastFeedH = -1, autoQueued = false, autoDirty = false, autoRO = null, autoResizeBound = false;
+  let composerExpanded = false;
+  const FEED_RESERVE = 240;
+  function composerCap() {
+    const t = $('input'), feed = $('feed');
+    if (!t || !feed) return 260;
+    if (composerExpanded) return Math.max(260, Math.min(720, (window.innerHeight || 660) - 240));
+    // 4.1：输入区按剩余高度增长。用「现有正文高 + 现有输入高 − 正文保留量」再与 260 取小
+    const avail = feed.clientHeight + t.offsetHeight;
+    return Math.min(260, Math.max(96, Math.round(avail - FEED_RESERVE)));
+  }
+  function measureInput() {
+    const t = $('input');
+    if (!t) return;
+    const cap = composerCap();
+    if (t.style.maxHeight !== cap + 'px') t.style.maxHeight = cap + 'px';
+    const w = t.clientWidth;
+    if (w !== autoWidth || cap !== autoLastCap) { autoWidth = w; autoLastCap = cap; autoLastH = -1; }
+    const len = t.value.length;
+    if (autoLastH < 0 || len < autoLastLen || !t.style.height) t.style.height = 'auto';
+    const h = Math.min(t.scrollHeight, cap);
+    const px = h + 'px';
+    if (h !== autoLastH || t.style.height !== px) t.style.height = px;
+    autoLastH = h;
+    autoLastLen = len;
+  }
+  function setComposerExpanded(on) {
+    composerExpanded = !!on;
+    const c = $('composer'), btn = $('cmpExpand'), t = $('input');
+    if (c) c.classList.toggle('expanded', composerExpanded);
+    if (btn) {
+      btn.textContent = composerExpanded ? '收起' : '展开';
+      btn.setAttribute('aria-expanded', composerExpanded ? 'true' : 'false');
+      btn.title = composerExpanded ? '收起编辑（Esc）' : '展开编辑（Esc 收起）';
+    }
+    autoLastCap = -1; autoLastH = -1; autoWidth = -1;
+    measureInput();
+    if (t) { try { t.focus(); } catch (_) {} }
+  }
   function autosize() {
     const t = $('input');
-    t.style.height = 'auto';
-    t.style.height = Math.min(t.scrollHeight, 260) + 'px';
+    if (!t) return;
+    if (!autoResizeBound) {
+      autoResizeBound = true;
+      window.addEventListener('resize', () => { autoWidth = -1; autoLastH = -1; autoLastCap = -1; lastFeedH = -1; measureInput(); });
+      if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { autoWidth = -1; autoLastH = -1; autoLastCap = -1; measureInput(); });
+      if (!autoRO && typeof ResizeObserver === 'function') {
+        try {
+          autoRO = new ResizeObserver(() => {
+            if (t.clientWidth !== autoWidth) measureInput();
+            const f = $('feed');
+            if (f && f.clientHeight !== lastFeedH) {
+              lastFeedH = f.clientHeight;
+              autoLastH = -1; autoLastCap = -1;
+              requestAnimationFrame(measureInput);
+            }
+          });
+          autoRO.observe(t);
+          if ($('feed')) autoRO.observe($('feed'));
+        } catch (_) { autoRO = null; }
+      }
+    }
+    if (autoQueued) { autoDirty = true; return; }
+    autoQueued = true;
+    measureInput();
+    requestAnimationFrame(() => {
+      autoQueued = false;
+      if (autoDirty) { autoDirty = false; measureInput(); }
+    });
   }
   function renderAttach() {
     const box = $('attach');
@@ -3143,6 +4387,7 @@
       c.oncontextmenu = (e) => { e.preventDefault(); api.fs.fileMenu(p); };
       box.appendChild(c);
     });
+    requestAnimationFrame(measureInput);
   }
   function addFiles(paths, quiet) { return addFilesTo(state.activeId, paths, quiet); }
   // 按会话归属添加附件：异步选择 / 拖放 / 粘贴返回时，会话可能已经切走或被删。
@@ -3240,36 +4485,30 @@
     tickIdx = (tickIdx + 1) % L.length;
     setText($('ticker'), L[tickIdx]);
   }
-  let oriBase = 0.012;
+  // 4.3 标题栏装饰读数：去掉随机假数字，改为按当前运行数与真实读数的确定性映射
   function tickBridge() {
     const busy = state.runs.size > 0;
-    oriBase += (Math.random() - 0.5) * 0.002;
-    oriBase = Math.max(0.004, Math.min(0.03, oriBase));
-    const v = oriBase * 100 + (busy ? Math.random() * 0.4 : 0);
-    $('brOri').textContent = v.toFixed(2) + '%';
-    $('brOriBar').style.transform = 'scaleX(' + Math.min(1, v * 0.30) + ')';
+    const turns = (active() && active().usage && active().usage.turns) || 0;
+    const pct = Math.min(3, 0.4 + (busy ? 0.8 : 0) + Math.min(1.2, turns * 0.01));
+    $('brOri').textContent = pct.toFixed(2) + '%';
+    $('brOriBar').style.transform = 'scaleX(' + Math.min(1, pct * 0.30) + ')';
     $('brNav').textContent = busy ? '作战中' : '航行中';
     $('brNav').className = busy ? 'warn' : 'ok';
-    const pos = 'N' + (30 + Math.random() * 0.01).toFixed(4) + ' E' + (121 + Math.random() * 0.01).toFixed(4);
-    $('brPos').textContent = Math.random() < 0.85 ? '加密' : pos.replace(/\d/g, (d) => (Math.random() < 0.5 ? '▮' : d));
+    $('brPos').textContent = '加密';
     tickHex();
   }
-  /** 标题栏右侧的十六进制读数：作战代号 + 自增计数，像终端在不停解析数据 */
-  let hexSeed = 0x2f4a, hexTick = 0;
+  /** 标题栏右侧十六进制读数：作战代号/记录条数的确定性映射（装饰条，不再随机） */
+  let hexTick = 0;
   function tickHex() {
     const s = active();
     const base = s ? (parseInt(String(s.code).replace(/\D/g, ''), 10) || 0) : 0;
-    hexSeed = (hexSeed * 1103515245 + 12345) & 0x7fffffff;
     hexTick = (hexTick + 1) & 0xff;
-    const v = ('000' + ((base * 137 + (hexSeed >> 12) + hexTick * 29) & 0xffff).toString(16).toUpperCase()).slice(-4);
+    const items = s && s.items ? s.items.length : 0;
+    const v = ('000' + ((base * 137 + items * 29 + hexTick * 11) & 0xffff).toString(16).toUpperCase()).slice(-4);
     const el = $('shHex');
     if (el) el.textContent = '0x' + v;
-    // 抬头右端的接收读数跟着同一个种子走，看起来像在读链路
     const rx = $('shRx');
-    if (rx) {
-      const t = (((hexSeed >> 9) + hexTick * 37) % 100) / 10;
-      rx.textContent = (t < 10 ? '0' : '') + t.toFixed(1);
-    }
+    if (rx) rx.textContent = String(state.runs.size);
   }
 
   /** 活仪表（4.1.3）：右舷示波器、右缘阅读游标、可点抬头遥测。
@@ -3320,18 +4559,18 @@
       }
 
       // 整窗一层 fixed inset:0，clientX/Y 就是层内坐标，不用再量矩形
-      document.addEventListener('mousemove', (e) => {
+      // 4.4：与 engine / 柔光共用同一帧，pointermove 只记坐标，合并到 rAF 里写一次样式
+      let pendX = 0, pendY = 0, pendTyping = false, pendOn = false;
+      const applyMove = () => {
         if (fxOff()) return;
-        if (mDown) return;
-        const x = e.clientX, y = e.clientY;
+        if (!pendOn) return;
+        const x = pendX, y = pendY;
         if (x < -2 || y < -2 || x > window.innerWidth + 2 || y > window.innerHeight + 2) return;
         cx = x; cy = y;
         if (!seen) { rx = x; ry = y; seen = true; }
         if (!document.body.classList.contains(hasCur)) document.body.classList.add(hasCur);
-        // 输入框里用原生 I 型光标，准星整套让位，免得两套指针打架
-        const typing = !!(e.target instanceof Element && e.target.closest('input, textarea, [contenteditable=""], [contenteditable="true"]'));
-        curFx.classList.toggle('typing', typing);
-        document.body.classList.toggle('typing', typing);
+        curFx.classList.toggle('typing', pendTyping);
+        document.body.classList.toggle('typing', pendTyping);
         px('--mx', cx); px('--my', cy);
         curFx.classList.add('on', 'live');
         clearTimeout(liveT);
@@ -3344,10 +4583,19 @@
           shCur.textContent = hx + '·' + hy;
         }
         kickRing();
-      });
+      };
+      document.addEventListener('mousemove', (e) => {
+        if (fxOff()) return;
+        if (mDown) return;
+        pendX = e.clientX; pendY = e.clientY; pendOn = true;
+        // 输入框里用原生 I 型光标，准星整套让位，免得两套指针打架
+        pendTyping = !!(e.target instanceof Element && e.target.closest('input, textarea, [contenteditable=""], [contenteditable="true"]'));
+        ptrFrame.push(applyMove);
+      }, { passive: true });
       document.addEventListener('mouseleave', () => {
         // 走到顶栏的窗口拖拽区时页面收不到 mousemove，准星让位给系统箭头；
         // seen 一并清掉，回来时环就地重画，不会从旧位置滑一段过来
+        pendOn = false;
         curFx.classList.remove('on', 'live');
         vRing.classList.remove('hot', 'down');
         seen = false;
@@ -3356,6 +4604,7 @@
       // 窗口失焦（Alt+Tab 切走 / 最小化）时鼠标可能停在窗外松手，准星和
       // 按下的环会一直停在原处；收起来，回来靠 mousemove 自然恢复
       window.addEventListener('blur', () => {
+        pendOn = false;
         curFx.classList.remove('on', 'live');
         vRing.classList.remove('hot', 'down');
         seen = false;
@@ -3604,8 +4853,15 @@
       const v = getComputedStyle(bodyEl).getPropertyValue('--amber').trim();
       if (v) accent = v;
     }
+    function waveVisible() {
+      if (!cv) return false;
+      if (cv.offsetParent === null) return false;
+      const r = cv.getBoundingClientRect();
+      return r.width > 2 && r.height > 2;
+    }
     function sizeWave() {
       if (!cv) return;
+      if (!waveVisible()) return;
       const r = cv.getBoundingClientRect();
       dpr = Math.min(1.5, window.devicePixelRatio || 1);
       cw = Math.max(40, Math.round(r.width));
@@ -3655,7 +4911,6 @@
       g2.shadowBlur = 6;
       g2.stroke();
       g2.restore();
-      // 扫掠头：一条从头往后走的竖线，让波形看起来在读
       const hx = ((t * 0.34) % 1) * cw;
       g2.strokeStyle = accent;
       g2.globalAlpha = 0.32;
@@ -3679,13 +4934,7 @@
     }
     function loopWave(ts) {
       waveRaf = 0;
-      if (!g2) return;
-      // 开机画面盖着的时候没人看得见示波器，别在后台陪着画
-      if (document.body.classList.contains('booting')) {
-        waveRaf = requestAnimationFrame(loopWave);
-        return;
-      }
-      if (document.hidden || fxOff() || document.body.classList.contains('fx-lite')) { flatWave(); return; }
+      if (!g2 || document.hidden || fxOff() || bodyEl.classList.contains('booting') || !waveVisible()) return;
       if (ts - lastDraw >= 33) {
         lastDraw = ts;
         phase = ts / 1000;
@@ -3693,9 +4942,17 @@
       }
       waveRaf = requestAnimationFrame(loopWave);
     }
-    function kickWave() {
-      if (!waveRaf && !document.hidden && !fxOff()) waveRaf = requestAnimationFrame(loopWave);
+    function syncWave() {
+      if (!cv || !g2) return;
+      const want = !document.hidden && !fxOff() && !bodyEl.classList.contains('booting') && waveVisible();
+      if (want) {
+        if (!waveRaf) { lastDraw = 0; waveRaf = requestAnimationFrame(loopWave); }
+      } else {
+        if (waveRaf) { cancelAnimationFrame(waveRaf); waveRaf = 0; }
+        if (!document.hidden && !bodyEl.classList.contains('booting') && waveVisible()) { sizeWave(); flatWave(); }
+      }
     }
+    function kickWave() { syncWave(); }
     if (cv && g2) {
       sizeWave();
       readAccent();
@@ -3703,23 +4960,20 @@
       cv.addEventListener('click', () => {
         mode = (mode + 1) % MODES.length;
         cv.title = '示波器 · ' + MODES[mode] + '（点击切换通道）';
-        if (document.hidden || fxOff()) flatWave();
+        if (document.hidden || fxOff()) flatWave(); else syncWave();
       });
-      // ResizeObserver 会把初始化那次也算进来，正好当首帧
-      const ro = new ResizeObserver(() => { sizeWave(); if (!waveRaf) flatWave(); });
+      const ro = new ResizeObserver(() => {
+        if (!waveVisible()) return;
+        sizeWave();
+        if (!waveRaf) syncWave();
+      });
       ro.observe(cv);
-      kickWave();
+      syncWave();
       setInterval(readAccent, 1500);
-      // 设置里切换动效档位时，把波形停掉 / 重新跑起来
-      new MutationObserver(() => {
-        if (!waveRaf && !document.hidden && !fxOff()) kickWave();
-      }).observe(bodyEl, { attributes: true, attributeFilter: ['data-fx'] });
-      document.addEventListener('visibilitychange', () => {
-        if (document.hidden) {
-          if (waveRaf) cancelAnimationFrame(waveRaf);
-          waveRaf = 0;
-        } else kickWave();
-      });
+      // 档位 / 轻量 / 开机状态变化都重新评估是否调度波形
+      new MutationObserver(() => syncWave()).observe(bodyEl, { attributes: true, attributeFilter: ['data-fx', 'class'] });
+      document.addEventListener('visibilitychange', () => syncWave());
+      window.addEventListener('resize', () => syncWave());
     }
 
     /* ---------- 右缘阅读游标 ---------- */
@@ -3742,7 +4996,10 @@
     }
     if (cur && feed) {
       cur.addEventListener('click', (e) => {
-        feed.scrollTop = e.shiftKey ? 0 : feed.scrollHeight;
+        scrollOpSeq++;
+        if (anchorJob) anchorJob.stop();
+        if (e.shiftKey) { followBottom = false; pinSeq++; setFeedTop(feed, 0); }
+        else scrollBottom();
         queueSync();
       });
       feed.addEventListener('scroll', queueSync, { passive: true });
@@ -3752,13 +5009,14 @@
       syncCursor();
     }
 
-    /* ---------- 抬头遥测：LOAD / TEMP / PING ---------- */
+    /* ---------- 抬头遥测：实测 网络 / 工具 / 排队 / 保存 ---------- */
     const loadBox = $('shLoadBox'), loadLabel = $('shLoadLabel'), loadNum = $('shLoadNum');
     const loadBars = $('shLoad'), vfBars = $('vfLoad'), frameEl = $('shFrame');
     const CHS = [
-      { k: 'LOAD', lo: 22, hi: 74, frac: (v) => v / 100 },
-      { k: 'TEMP', lo: 37, hi: 58, frac: (v) => (v - 33) / 30 },
-      { k: 'PING', lo: 11, hi: 130, frac: (v) => 1 - v / 160 }
+      { k: '网络', max: 5000, get: () => tele.networkWait },
+      { k: '工具', max: 5000, get: () => tele.toolRun },
+      { k: '排队', max: 200, get: () => tele.queueMs },
+      { k: '保存', max: 500, get: () => tele.save }
     ];
     let vch = 0;
     function setBars(host, n) {
@@ -3766,33 +5024,32 @@
       const us = host.querySelectorAll('u');
       for (let i = 0; i < us.length; i++) us[i].classList.toggle('on', i < n);
     }
+    function fmtDur(v) {
+      if (v == null || !isFinite(Number(v))) return '—';
+      const n = Number(v);
+      if (n < 1000) return Math.round(n) + 'ms';
+      return (n / 1000).toFixed(1) + 's';
+    }
     function paintTele() {
       const c = CHS[vch];
-      const v = Math.round(c.lo + Math.random() * (c.hi - c.lo));
+      const v = c.get();
+      const has = v != null && isFinite(Number(v));
       if (loadLabel) loadLabel.textContent = c.k;
-      if (loadNum) loadNum.textContent = c.k === 'LOAD' && v < 10 ? '0' + v : String(v);
-      setBars(loadBars, Math.max(1, Math.min(8, Math.round(c.frac(v) * 8))));
+      if (loadNum) loadNum.textContent = has ? fmtDur(v) : '—';
+      setBars(loadBars, has ? Math.max(1, Math.min(8, Math.round(Math.max(0.06, Math.min(1, Number(v) / c.max)) * 8))) : 0);
+      if (loadBox) loadBox.title = '性能读数（点击或按 Enter 切换）：网络等待 ' + fmtDur(tele.networkWait) + ' · 工具执行 ' + fmtDur(tele.toolRun) + ' · 排队绘制 ' + fmtDur(tele.queueMs) + ' · 本地保存 ' + fmtDur(tele.save);
+      if (vfBars) setBars(vfBars, Math.max(2, Math.min(6, 2 + state.runs.size)));
+      if (frameEl) frameEl.textContent = tele.frameMs != null && isFinite(Number(tele.frameMs)) ? ('000' + (Math.round(Number(tele.frameMs) * 10) & 0xffff).toString(16).toUpperCase()).slice(-4) : '—';
     }
     if (loadBox && loadBars) {
+      const cyc = () => { vch = (vch + 1) % CHS.length; paintTele(); };
+      loadBox.addEventListener('click', cyc);
+      loadBox.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); cyc(); } });
       paintTele();
-      loadBox.addEventListener('click', () => {
-        vch = (vch + 1) % CHS.length;
-        paintTele();
-      });
-      setInterval(() => { if (!document.hidden) paintTele(); }, 1600);
+      setInterval(() => { if (!document.hidden) paintTele(); }, 1000);
+    } else if (frameEl) {
+      frameEl.textContent = '—';
     }
-    // 底带 PWR 六格：一直在轻微跳动，像功率表
-    let pwr = 4;
-    setInterval(() => {
-      if (document.hidden || !vfBars) return;
-      pwr = Math.max(2, Math.min(6, pwr + (Math.random() < 0.5 ? -1 : 1) * (Math.random() < 0.4 ? 1 : 0)));
-      setBars(vfBars, pwr);
-    }, 1200);
-    // 帧号每隔几秒换一次
-    setInterval(() => {
-      if (document.hidden || !frameEl) return;
-      frameEl.textContent = ('000' + Math.floor(Math.random() * 0xffff).toString(16).toUpperCase()).slice(-4);
-    }, 7000);
   }
 
   let bannerT = 0;
@@ -3822,26 +5079,108 @@
     return errs === 0 ? 3 : errs <= 2 ? 2 : 1;
   }
 
-  // 帧率显示（Ctrl+Shift+F）
-  let fpsEl = null;
+  // 性能面板（Ctrl+Shift+F，5.2）：默认隐藏，固定容量环形缓冲，只记时长/数量/尺寸/匿名读数
+  let fpsEl = null, fpsStop = null;
   function toggleFps() {
-    if (fpsEl) { fpsEl.remove(); fpsEl = null; return; }
+    if (fpsEl) {
+      if (fpsStop) { try { fpsStop(); } catch (_) {} }
+      fpsStop = null;
+      fpsEl.remove(); fpsEl = null;
+      tele.frameMs = null;
+      const fe = $('shFrame'); if (fe) fe.textContent = '—';
+      return;
+    }
     fpsEl = document.createElement('div');
     fpsEl.className = 'fps-meter';
     document.body.appendChild(fpsEl);
-    let frames = 0, t0 = performance.now(), worst = 0, prev = t0;
-    const tick = (now) => {
-      if (!fpsEl) return;
-      frames++; worst = Math.max(worst, now - prev); prev = now;
-      if (now - t0 >= 500) {
-        const fps = Math.round(frames * 1000 / (now - t0));
-        fpsEl.innerHTML = '<b>' + fps + '</b> FPS<small>最慢一帧 ' + worst.toFixed(1) + 'ms　特效 ' + ({ full: '满配', max: '满配', normal: '标准', off: '关闭' }[state.config.fx || 'full']) + '</small>';
-        fpsEl.className = 'fps-meter' + (fps < 40 ? ' bad' : fps < 55 ? ' mid' : '');
-        frames = 0; t0 = now; worst = 0;
-      }
-      requestAnimationFrame(tick);
+    const CAP_F = 480, CAP_Q = 120, CAP_L = 60, CAP_S = 30;
+    const ring = (n) => {
+      const a = new Float64Array(n);
+      let p = 0, len = 0;
+      return {
+        push(v) { if (v == null || !isFinite(v)) return; a[p] = Number(v); p = (p + 1) % n; if (len < n) len++; },
+        values() { const out = []; for (let k = 0; k < len; k++) out.push(a[(p - len + k + n) % n]); return out; },
+        clear() { p = 0; len = 0; }
+      };
     };
-    requestAnimationFrame(tick);
+    const fInt = ring(CAP_F), qRing = ring(CAP_Q), lRing = ring(CAP_L), sRing = ring(CAP_S);
+    const pct = (arr, q) => {
+      if (!arr.length) return null;
+      const a = arr.slice().sort((x, y) => x - y);
+      return +a[Math.max(0, Math.min(a.length - 1, Math.ceil(q * a.length) - 1))].toFixed(1);
+    };
+    let slowTasks = 0, frames = 0, prev = 0, lastT = 0, raf = 0, timer = 0, stopped = false;
+    let po = null;
+    if (typeof PerformanceObserver === 'function') {
+      try {
+        po = new PerformanceObserver((list) => { for (const e of list.getEntries()) if (e.duration > 50) slowTasks++; });
+        po.observe({ entryTypes: ['longtask'] });
+      } catch (_) { po = null; }
+    }
+    const resetBaseline = () => {
+      fInt.clear(); qRing.clear(); lRing.clear(); sRing.clear();
+      slowTasks = 0; frames = 0; prev = 0; lastT = 0;
+    };
+    const sample = () => {
+      const lp = window.__PRTSLayoutPerf;
+      if (lp && typeof lp.last === 'number') lRing.push(lp.last);
+      if (tele.queueMs != null) qRing.push(tele.queueMs);
+      if (tele.save != null) sRing.push(tele.save);
+    };
+    const flushStats = (now) => {
+      sample();
+      const ivs = fInt.values();
+      const fps = Math.round(frames * 1000 / Math.max(1, now - lastT));
+      const p50 = pct(ivs, 0.5), p95 = pct(ivs, 0.95);
+      tele.frameMs = p50;
+      const qp = pct(qRing.values(), 0.95), lp = pct(lRing.values(), 0.95);
+      const sv = sRing.values();
+      const svLast = sv.length ? sv[sv.length - 1] : null;
+      const canv = document.querySelectorAll('canvas');
+      let maxPx = 0;
+      canv.forEach((c) => { maxPx = Math.max(maxPx, (c.width | 0) * (c.height | 0)); });
+      const fxName = document.body.classList.contains('fx-lite') ? '轻量' : ({ full: '满配', max: '满配', normal: '标准', lite: '轻量', off: '关闭' }[state.config.fx || 'full'] || '满配');
+      fpsEl.className = 'fps-meter' + (fps < 40 ? ' bad' : fps < 55 ? ' mid' : '');
+      fpsEl.innerHTML = '<b>' + fps + '</b> FPS<small>帧间隔 P50 ' + (p50 == null ? '—' : p50 + 'ms') + ' / P95 ' + (p95 == null ? '—' : p95 + 'ms') +
+        ' · &gt;50ms ' + slowTasks + ' · 排队 P95 ' + (qp == null ? '—' : qp + 'ms') +
+        ' · 布局 P95 ' + (lp == null ? '—' : lp + 'ms') + ' · 保存 ' + (svLast == null ? '—' : svLast + 'ms') +
+        ' · 画布 ' + canv.length + (maxPx ? '（' + Math.round(Math.sqrt(maxPx)) + 'px）' : '') + ' · 特效 ' + fxName + '</small>';
+      frames = 0; lastT = now; fInt.clear(); slowTasks = 0;
+      const fe = $('shFrame'); if (fe) fe.textContent = p50 == null ? '—' : ('000' + (Math.round(p50 * 10) & 0xffff).toString(16).toUpperCase()).slice(-4);
+    };
+    const tick = (now) => {
+      if (!fpsEl || stopped) return;
+      if (prev) fInt.push(now - prev);
+      prev = now;
+      if (!lastT) lastT = now;
+      frames++;
+      if (now - lastT >= 1000) flushStats(now);
+      raf = requestAnimationFrame(tick);
+    };
+    const stopTick = () => {
+      stopped = true;
+      if (raf) cancelAnimationFrame(raf);
+      raf = 0;
+      if (timer) { clearInterval(timer); timer = 0; }
+    };
+    const startTick = () => {
+      stopped = false;
+      prev = 0; lastT = 0;
+      raf = requestAnimationFrame(tick);
+      timer = setInterval(sample, 400);
+    };
+    const onVis = () => {
+      if (!fpsEl) return;
+      if (document.hidden) stopTick();
+      else { resetBaseline(); startTick(); }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    startTick();
+    fpsStop = () => {
+      stopTick();
+      document.removeEventListener('visibilitychange', onVis);
+      if (po) { try { po.disconnect(); } catch (_) {} po = null; }
+    };
   }
 
   /* ---------- 动效档位 ----------
@@ -3930,6 +5269,10 @@
       if (bb) bb.textContent = 'Boot sequence  Build ' + ver;
       const vv = document.querySelector('.vf-ver');
       if (vv) vv.textContent = 'v' + ver;
+    }
+    if (api.isDemo || !ver || ver === 'demo') {
+      const vv = document.querySelector('.vf-ver');
+      if (vv) vv.textContent = '演示模式';
     }
     if (!state.config.bootAnimation) { el.remove(); enterMain(); warnElevated(); return; }
     const p = (state.config.providers || [])[0];
@@ -4028,30 +5371,44 @@
 
   // ---------------- 初始化 ----------------
   async function init() {
+    const bootT0 = performance.now();
+    const bootMarks = {};
+    try { window.__PRTSBootMarks = bootMarks; } catch (_) { /* ignore */ }
+    const mark = (k) => { if (bootMarks[k] === undefined) bootMarks[k] = Math.round((performance.now() - bootT0) * 10) / 10; };
+    mark('shell');                                   // 首个可见外壳
     if (api.isDemo) $('demoBadge').hidden = false;
-    // 必须在 sessions.list() 之前注册：自愈是在那次读取里做的，
-    // 事件会比 list 的返回稍晚到，但注册得赶在发送之前。
+    // 后台扫描在首屏之后才触发；事件监听先挂好，建议回来时直接排队。
     if (api.zones && api.zones.onHealed) api.zones.onHealed(applyZonesHealed);
     if (api.zones && api.zones.onSuggested) api.zones.onSuggested((list) => {
+      mark('zonesDone');
       if (Array.isArray(list)) list.forEach(queueZoneSuggestion);
     });
-    state.config = await api.config.get();
+    // 4.2.31：配置、应用信息、历史摘要互不依赖，并行读取，不串行等三次 IPC。
+    const [cfg, info, list] = await Promise.all([
+      api.config.get().catch(() => null),
+      api.app.info().catch(() => null),
+      api.sessions.list().catch(() => [])
+    ]);
+    state.config = cfg || state.config;
+    mark('configReady');
     if (state.config && state.config.configStatus && state.config.configStatus.protected) {
       sysLog('[warn] 配置文件异常，已停止写入以保护原文件：' + (state.config.configStatus.error || ''));
       toast('配置文件异常，已停止写入；请到终端设置查看或恢复配置', 6000);
     }
-    state.info = await api.app.info();
+    state.info = info || {};
     if (state.info && state.info.elevated) {
       sysLog('[warn] PRTS 以管理员身份运行：Windows 不允许把文件从资源管理器拖进管理员窗口，页面收不到 drop 事件。');
       sysLog('       「附加文件」和 Ctrl+V 粘贴不受影响；想恢复拖入就完全退出后重新双击「启动 PRTS」。');
     }
-    state.list = await api.sessions.list();
+    state.list = Array.isArray(list) ? list : [];
+    mark('historyReady');                            // 历史摘要就绪
     FX.init('off');
     applyFx();
     if (state.config.bootAnimation) FX.hold(true);
     applySound();
     initHoloCursor();
     boot();
+    mark('boot');
     // 开机画面先跑起来，作战记录稍后再铺。
     // 一次把整条记录渲染出来要两百毫秒以上，压在动画最前面就是「一打开就卡」。
     await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
@@ -4070,8 +5427,22 @@
       box.appendChild(b);
     }
 
-    if (state.list.length) await openSession(state.list[0].id);
-    else startNew();
+    if (state.list.length) {
+      const ok = await openSession(state.list[0].id);
+      if (!ok && !state.activeId) startNew(true);   // 首条记录读取失败时保留错误面板并开新作战
+    } else startNew();
+    mark('readable');                                // 当前记录可读
+    if ($('input')) $('input').focus();
+    mark('inputReady');                              // 可输入
+    requestAnimationFrame(() => mark('firstFrame'));
+    // 部署区域建议放到首屏之后：空闲时再扫描，不挡启动与首条记录显示。
+    const kickZones = () => {
+      mark('zonesScheduled');
+      if (!api.zones || !api.zones.background) { mark('zonesDone'); return; }
+      Promise.resolve(api.zones.background()).then(() => mark('zonesDone')).catch(() => mark('zonesDone'));
+    };
+    if (window.requestIdleCallback) requestIdleCallback(kickZones, { timeout: 1200 });
+    else setTimeout(kickZones, 300);
     setLink(state.config.hasKey ? '' : 'err', state.config.hasKey ? '链路待机' : '未配置 API Key');
 
     // 时钟
@@ -4130,7 +5501,7 @@
       try {
         window.PRTSHud.init({
           state, active, fmtNum,
-          units: { rows: collectUnits, meta: toolMeta },
+          units: { rows: collectUnitsCached, meta: toolMeta },
           onJumpFeed: jumpToTool,
           sound: (k) => { if (state.config.bootSound !== false && window.PRTSSound) window.PRTSSound.tap(k); }
         });
@@ -4179,8 +5550,12 @@
     $('peSave').onclick = saveProvEditor;
     $('peKey').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveProvEditor(); } });
     $('modelBtn').onclick = () => ($('modelPop').hidden ? openModelPop() : closeModelPop());
-    $('modelSearch').addEventListener('input', renderModelList);
+    let mdlComposing = false;
+    $('modelSearch').addEventListener('compositionstart', () => { mdlComposing = true; });
+    $('modelSearch').addEventListener('compositionend', () => { mdlComposing = false; renderModelList(); });
+    $('modelSearch').addEventListener('input', (e) => { if (mdlComposing || (e && e.isComposing)) return; renderModelList(); });
     $('modelSearch').addEventListener('keydown', (e) => {
+      if (e.isComposing || mdlComposing) return;
       if (e.key === 'ArrowDown') { e.preventDefault(); popIdx = Math.min(popItems.length - 1, popIdx + 1); markPop(true); }
       else if (e.key === 'ArrowUp') { e.preventDefault(); popIdx = Math.max(0, popIdx - 1); markPop(true); }
       else if (e.key === 'Enter') { e.preventDefault(); if (popItems[popIdx]) popItems[popIdx].click(); }
@@ -4283,8 +5658,40 @@
     $('setForm').addEventListener('submit', (e) => { e.preventDefault(); saveSettings(); });
 
     $('composer').addEventListener('submit', (e) => { e.preventDefault(); send($('input').value); });
+    $('sideLeftBtn').onclick = () => toggleSide('left');
+    $('sideRightBtn').onclick = () => {
+      const narrow = !!(window.matchMedia && matchMedia('(max-width: 1120px)').matches);
+      if (narrow) setHudDrawer(!document.body.classList.contains('hud-drawer-open'), true);
+      else toggleSide('right');
+    };
+    $('hudToggle').onclick = () => setHudDrawer(!document.body.classList.contains('hud-drawer-open'), true);
+    $('hudClose').onclick = () => setHudDrawer(false, true);
+    $('hudBackdrop').onclick = () => setHudDrawer(false, true);
+    $('cmpExpand').onclick = () => setComposerExpanded(!composerExpanded);
+    $('saveState').addEventListener('click', (e) => {
+      const s = active();
+      if (e.target.closest('.ss-retry')) {
+        if (!s) return;
+        const w = writerOf(s.id);
+        w.dirty = true;
+        if (w.retryTimer) { clearTimeout(w.retryTimer); w.retryTimer = 0; }
+        persist(s, true);
+        updateSaveState();
+        toast('正在重试保存…', 1600);
+      } else if (e.target.closest('.ss-reason')) {
+        const w = s && writers.get(s.id);
+        const why = (w && w.lastError) || '未知原因';
+        sysLog('[save] 保存失败原因：' + why);
+        toast('保存失败：' + why, 3600);
+      }
+    });
     $('input').addEventListener('input', autosize);
     $('input').addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && composerExpanded && $('modelPop').hidden && $('zonePop').hidden) {
+        e.preventDefault(); e.stopPropagation();
+        setComposerExpanded(false);
+        return;
+      }
       if (e.key === 'ArrowUp' && !e.target.value && !e.isComposing) {
         const s = active();
         const last = s && s.items.slice().reverse().find((it) => it.kind === 'user' && it.text);
@@ -4300,7 +5707,7 @@
       const runId = state.runBySession.get(state.activeId);
       if (!runId) return;
       const run = state.runs.get(runId);
-      if (run) { run.stopping = true; syncAborting(); }
+      if (run) { run.stopping = true; syncAborting(); updateRunPhase(); }
       api.agent.stop(runId);
     };
     $('attachBtn').onclick = async () => {
@@ -4334,13 +5741,22 @@
       else if (e.key === 'Escape') { e.preventDefault(); closeZonePop(); $('zoneBtn').focus(); }
     });
     document.addEventListener('mousedown', (e) => { if (!$('zonePop').hidden && !e.target.closest('#zoneWrap') && !e.target.closest('#zonePop')) closeZonePop(); });
-    $('logToggle').onclick = () => ($('sysLog').hidden = !$('sysLog').hidden);
+    $('logToggle').onclick = () => {
+      $('sysLog').hidden = !$('sysLog').hidden;
+      if (!$('sysLog').hidden) flushLog();
+    };
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) scheduleLog(); });
     // 输入时防抖：每敲一个字就重建几百条列表会明显掉帧
     let searchT = 0;
     $('opSearch').addEventListener('input', () => { clearTimeout(searchT); searchT = setTimeout(renderList, 120); });
     $('opSearch').addEventListener('keydown', (e) => {
       if (e.key === 'Escape') { e.target.value = ''; renderList(); $('input').focus(); }
-      else if (e.key === 'Enter') { const li = $('opList').querySelector('.op-item'); if (li) { openSession(li.dataset.id); e.target.blur(); } }
+      else if (e.key === 'Enter') {
+        // 按完整数据取第一条结果，不受 120ms 防抖或虚拟窗口当前挂载了哪几行影响
+        clearTimeout(searchT);
+        const id = opFirstShownId();
+        if (id) { openSession(id); e.target.blur(); }
+      }
     });
     $('opList').addEventListener('dblclick', (e) => {
       const li = e.target.closest('.op-item');
@@ -4396,17 +5812,101 @@
       closeOpMenu();
     });
     window.addEventListener('resize', () => { if (!$('opMenu').hidden) closeOpMenu(); });
-    $('opList').addEventListener('scroll', () => { if (!$('opMenu').hidden) closeOpMenu(); });
+    $('opList').addEventListener('scroll', () => {
+      if (!$('opMenu').hidden) closeOpMenu();
+      if (!renamingId) renderList();
+    }, { passive: true });
+    if (typeof ResizeObserver === 'function') {
+      let opRaf = 0;
+      const ro = new ResizeObserver(() => {
+        if (opRaf) return;
+        opRaf = requestAnimationFrame(() => { opRaf = 0; if (!renamingId) renderList(); });
+      });
+      ro.observe($('opList'));
+    }
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { opHeights.clear(); if (!renamingId) renderList(); });
     // 滚到顶部自动往前展开一批（窗口化：见 renderFeed 上方）。pinBottom 会把
     // scrollTop 反复顶到底，刚打开的那一下位置也接近顶部，所以留一个冷静期。
+    // A3：用户主动滚动 / 选择文本立即取消自动贴底和锚点校正
+    $('feed').addEventListener('wheel', (e) => {
+      scrollOpSeq++;
+      if (anchorJob) anchorJob.stop();
+      if (e.deltaY < 0) { followBottom = false; pinSeq++; }
+    }, { passive: true });
+    $('feed').addEventListener('pointerdown', () => {
+      scrollOpSeq++;
+      if (anchorJob) anchorJob.stop();
+    }, { passive: true });
+    $('feed').addEventListener('touchstart', () => {
+      scrollOpSeq++;
+      if (anchorJob) anchorJob.stop();
+    }, { passive: true });
+    document.addEventListener('selectionchange', () => {
+      const sel = window.getSelection && window.getSelection();
+      if (!sel || sel.isCollapsed || !sel.anchorNode) return;
+      const f = $('feed');
+      if (f && sel.anchorNode.parentElement && f.contains(sel.anchorNode)) {
+        followBottom = false;
+        scrollOpSeq++;
+        if (anchorJob) anchorJob.stop();
+      }
+    });
+    $('feed').addEventListener('keydown', (e) => {
+      if (e.key === 'PageUp' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'PageDown' || e.key === 'ArrowDown' || e.key === 'End' || e.key === ' ') {
+        userScrollAt = performance.now();
+      }
+      if (e.key === 'PageUp' || e.key === 'ArrowUp' || e.key === 'Home') {
+        scrollOpSeq++; followBottom = false; pinSeq++;
+        if (anchorJob) anchorJob.stop();
+      } else if (e.key === 'PageDown' || e.key === 'ArrowDown' || e.key === 'End' || e.key === ' ') {
+        scrollOpSeq++;
+        if (anchorJob) anchorJob.stop();
+      }
+    });
+    const markUserScroll = () => { userScrollAt = performance.now(); };
+    $('feed').addEventListener('wheel', markUserScroll, { passive: true });
+    $('feed').addEventListener('touchstart', markUserScroll, { passive: true });
+    $('feed').addEventListener('pointerdown', markUserScroll, { passive: true });
     $('feed').addEventListener('scroll', () => {
       const f = $('feed');
+      // 恢复阅读位置时保持 visible 的大消息一旦滚出视口，就把 content-visibility 交还
+      // 样式表；否则后续流式输出/滚动时这条几万像素高的旧消息仍会跟着排版。
+      for (const k of f.querySelectorAll('.msg')) {
+        if (!k._cvHold) continue;
+        const r = k.getBoundingClientRect();
+        const fr = f.getBoundingClientRect();
+        if (r.bottom < fr.top - 120 || r.top > fr.bottom + 120) {
+          k._cvHold = false;
+          k.style.contentVisibility = '';
+        }
+      }
+      const nowT = performance.now();
+      if (nowT < holdUntil && nowT - userScrollAt > 200) {
+        // 窗口尺寸变化 / 输入区重测 / content-visibility 触发的滚动，不是博士在滚
+        return;
+      }
+      if (progTop !== null && Math.abs(f.scrollTop - progTop) < 4) {
+        progTop = null;
+      } else {
+        // 非程序写入：用户滚动（滚轮、拖滚动条、触控板等）
+        progTop = null;
+        scrollOpSeq++;
+        if (anchorJob) anchorJob.stop();
+        pinSeq++;
+        followBottom = f.scrollHeight - f.scrollTop - f.clientHeight < 80;
+        if (followBottom) { hideBackBottom(); feedAnchor = null; }
+        else {
+          queueAnchorCapture();
+          const bb = $('backBottom');
+          if (!bb || bb.hidden) showBackBottom('回到底部');
+        }
+      }
       const s = active();
       if (!s || f.scrollTop > 60) return;
       if (performance.now() - lastExpandAt < 1200) return;
       if (performance.now() - lastPinAt < 1500) return;
       if ((winStart.get(s.id) || 0) > 0) expandEarlier(s);
-    });
+    }, { passive: true });
 
     // 本地文件链接
     $('feed').addEventListener('click', async (e) => {
@@ -4423,12 +5923,53 @@
       e.preventDefault();
       api.fs.fileMenu(a.dataset.path);
     });
-    // 代码复制
+    // 代码复制 / 长代码折叠 / 行内代码复制
     $('feed').addEventListener('click', (e) => {
+      const more = e.target.closest('[data-more]');
+      if (more) {
+        const box = more.closest('.code-box');
+        if (!box) return;
+        const on = !box.classList.contains('expanded');
+        box.classList.toggle('expanded', on);
+        more.setAttribute('aria-expanded', on ? 'true' : 'false');
+        more.textContent = on ? '收起代码' : ('展开全部 ' + (more.dataset.total || '') + ' 行');
+        return;
+      }
       const b = e.target.closest('[data-copy]');
-      if (!b) return;
-      const code = b.parentElement.querySelector('code');
-      navigator.clipboard.writeText(code ? code.innerText : '').then(() => { b.textContent = '已复制'; setTimeout(() => (b.textContent = '复制'), 1200); });
+      if (b) {
+        const box = b.closest('.code-box') || b.closest('pre');
+        const code = box ? box.querySelector('pre code') || box.querySelector('code') : null;
+        navigator.clipboard.writeText(code ? code.innerText : '').then(() => { b.textContent = '已复制'; setTimeout(() => { if (b.isConnected) b.textContent = '复制'; }, 1200); });
+        return;
+      }
+      const ic = e.target.closest('code');
+      if (ic && !ic.closest('pre')) {
+        const sel = window.getSelection && window.getSelection();
+        if (sel && !sel.isCollapsed && sel.anchorNode && ic.contains(sel.anchorNode)) return;
+        e.preventDefault();
+        navigator.clipboard.writeText(ic.textContent || '').then(() => toast('已复制行内代码', 1200));
+      }
+    });
+    // 关闭窄窗状态抽屉：Esc / 宽屏恢复 / 点击关闭与遮罩
+    let resizeRaf = 0;
+    window.addEventListener('resize', () => {
+      if (!followBottom && feedAnchor && feedAnchor.el) holdUntil = Math.max(holdUntil, performance.now() + 1400);
+      if (resizeRaf) return;
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = 0;
+        const f = $('feed');
+        const keep = !followBottom && feedAnchor && feedAnchor.el && feedAnchor.el.isConnected;
+        if (f && followBottom) setFeedTop(f, f.scrollHeight);
+        autoLastCap = -1; autoLastH = -1; autoWidth = -1; lastFeedH = -1;
+        measureInput();
+        const narrow = !!(window.matchMedia && matchMedia('(max-width: 1120px)').matches);
+        if (!narrow && document.body.classList.contains('hud-drawer-open')) setHudDrawer(false, false);
+        applySideState();
+        if (f && !followBottom) {
+          if (keep) { restoreFeedAnchor(); holdFeedAnchor(); }
+          else captureFeedAnchor();
+        }
+      });
     });
 
     // 快捷键
@@ -4462,6 +6003,9 @@
       // 弹层开着的时候，快捷键不能作用到被盖住的主界面（否则新建 / 搜索 / 选模型
       // 全都发生在博士看不见的地方）
       if (topLayer()) return;
+      if (e.key === 'Escape' && document.body.classList.contains('hud-drawer-open')) {
+        e.preventDefault(); setHudDrawer(false, true); return;
+      }
       if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); toggleFps(); return; }
       if (e.ctrlKey && e.key === ',') { e.preventDefault(); openSettings(); return; }
       // 选模型 / 选部署区域是纯开关，不涉及输入，光标在输入框里也要能用 ——
@@ -4478,12 +6022,13 @@
       if (e.ctrlKey && e.key.toLowerCase() === 'n') { e.preventDefault(); startNew(); }
       if (e.ctrlKey && e.key.toLowerCase() === 'k') { e.preventDefault(); $('opSearch').focus(); $('opSearch').select(); }
       if (e.key === 'F2' && state.activeId) {
-        const li = $('opList').querySelector('.op-item[data-id="' + state.activeId + '"]');
-        if (li) { e.preventDefault(); renameSession(state.activeId, li.querySelector('.t')); }
+        const row = ensureOpRow(state.activeId);
+        if (row) { e.preventDefault(); renameSession(state.activeId, row.t); }
       }
     });
     window.addEventListener('resize', () => { if (!$('modelPop').hidden) closeModelPop(); if (!$('zonePop').hidden) closeZonePop(); });
     window.addEventListener('beforeunload', () => { for (const s of state.cache.values()) persist(s, true); });
+    applySideState();
     initLive();
     $('input').focus();
   }

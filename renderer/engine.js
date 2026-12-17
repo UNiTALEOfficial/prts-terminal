@@ -2163,19 +2163,33 @@ void main() {
       for (const v of views) v.dirty = true;
       wake();
     };
+    // 4.4：没有玻璃视图时不处理指针；与柔光/准星共用同一帧，只写坐标并唤醒引擎
+    let ptrPend = null, ptrRaf = 0;
+    const applyPtr = () => {
+      ptrRaf = 0;
+      if (!ptrPend) return;
+      const pt = ptrPend; ptrPend = null;
+      if (!views.size) { pointer.active = false; return; }
+      pointer.x = pt.x;
+      pointer.y = pt.y;
+      pointer.active = true;
+      pointer.moved = true;
+      wake();
+    };
     window.addEventListener(
       "pointermove",
       (e) => {
         if (e.pointerType !== "mouse") return;
-        pointer.x = e.clientX;
-        pointer.y = e.clientY;
-        pointer.active = true;
-        pointer.moved = true;
-        wake();
+        if (!views.size) return;
+        ptrPend = { x: e.clientX, y: e.clientY };
+        const pf = window.__prtsPtrFrame;
+        if (pf && typeof pf.push === "function") pf.push(applyPtr);
+        else if (!ptrRaf) ptrRaf = requestAnimationFrame(applyPtr);
       },
       { passive: true }
     );
     document.documentElement.addEventListener("pointerleave", () => {
+      if (!views.size) return;
       pointer.active = false;
       pointer.moved = true;
       wake();

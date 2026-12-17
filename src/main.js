@@ -894,10 +894,17 @@ ipcMain.handle('memory:open', () => shell.openPath(store.memDir()));
 // ---------- 作战记录 ----------
 ipcMain.handle('sessions:list', async () => {
   store.cleanupTmp();
-  const list = await store.listSessions();
-  // 部署区域找不到时只扫描并给出候选建议（绝不改盘）。扫完推给界面，由用户确认后再迁移。
-  store.healInBackground((suggestions) => send('zones:suggested', suggestions));
-  return list;
+  return store.listSessions();
+});
+// 部署区域扫描放到首屏之后再按需触发（渲染层 requestIdleCallback 调用），
+// 只扫描并给出候选建议，绝不改盘；扫完把建议推给界面，由用户确认后再迁移。
+ipcMain.handle('zones:background', async () => {
+  try {
+    const list = await store.healInBackground((suggestions) => {
+      if (suggestions && suggestions.length) send('zones:suggested', suggestions);
+    });
+    return { done: true, count: list.length };
+  } catch { return { done: false, count: 0 }; }
 });
 ipcMain.handle('sessions:load', (_e, id) => store.loadSession(id));
 ipcMain.handle('sessions:save', (_e, s, opts) => store.saveSession(s, opts || {}));

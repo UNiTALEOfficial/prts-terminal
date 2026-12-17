@@ -30,6 +30,31 @@
   let timer = 0;
   let scanTimer = 0;
   let active = false;
+  const timers = new Set();
+  const targetMos = new Set();
+  const targetEls = new Set();
+  // 4.4：玻璃预算计数，供性能面板 / 基准读取
+  const perf = { scan: 0, pokeNow: 0, dirtyViews: 0, drawMs: 0, attaches: 0, views: 0 };
+  try { window.__PRTSGlassPerf = perf; } catch (e) {}
+  function later(fn, ms) {
+    const id = setTimeout(() => { timers.delete(id); fn(); }, ms);
+    timers.add(id);
+    return id;
+  }
+  function observeTarget(el) {
+    if (!el || el._glassMo || typeof MutationObserver !== 'function') return;
+    try {
+      const tmo = new MutationObserver(() => {
+        if (!active) return;
+        clearTimeout(scanTimer);
+        scanTimer = setTimeout(() => { if (!active) return; scan(); pokeNow(); }, 60);
+      });
+      tmo.observe(el, { attributes: true, attributeFilter: ['hidden', 'class', 'style'] });
+      el._glassMo = tmo;
+      targetMos.add(tmo);
+      targetEls.add(el);
+    } catch (e) {}
+  }
 
   function ensureCss() {
     if (document.getElementById('prts-glass-css')) return;
@@ -262,8 +287,10 @@
       ctx,
       dirty: true,
       visible: true,
+      _t0: 0,
       step() { return false; },
       lens(refresh) {
+        view._t0 = performance.now();
         if (refresh) {
           w = host.offsetWidth;
           h = host.offsetHeight;
@@ -336,7 +363,10 @@
           scale: 1,
         };
       },
-      drawn: () => { host.dataset.glassReady = ''; },
+      drawn: () => {
+        if (view._t0) { perf.drawMs = +(perf.drawMs + Math.max(0, performance.now() - view._t0)).toFixed(1); view._t0 = 0; }
+        host.dataset.glassReady = '';
+      },
       lost: () => { delete host.dataset.glassReady; },
     };
     e.add(view);
@@ -349,6 +379,8 @@
     ro.observe(host);
     const rec = { host, view, canvas, ro, posSet };
     views.add(rec);
+    perf.attaches++;
+    perf.views = views.size;
     return rec;
   }
 
@@ -366,11 +398,14 @@
       if (rec.posSet) rec.host.style.removeProperty('position');
     }
     views.clear();
+    perf.views = 0;
   }
 
   // 尺寸或可见性变了（隐藏层弹出、窗口缩放）：都重画一次。
   function pokeNow() {
     if (!active) return;
+    perf.pokeNow++;
+    perf.dirtyViews += views.size;
     const e = getEngine();
     if (!e) return;
     for (const rec of views) rec.view.dirty = true;
@@ -384,8 +419,10 @@
 
   function scan() {
     if (!active) return;
+    perf.scan++;
     for (const [sel, opts] of TARGETS) {
       document.querySelectorAll(sel).forEach((el) => {
+        observeTarget(el);
         if (el.dataset.glassReady === undefined && ![...views].some((r) => r.host === el)) {
           attach(el, opts);
         }
@@ -405,21 +442,20 @@
     ensureCss();
     scan();
     // 首帧布局稳定、主题过渡（.28s）走完之后各补一次
-    setTimeout(scan, 300);
-    [300, 800, 1500].forEach((t) => setTimeout(pokeNow, t));
+    later(scan, 300);
+    [300, 800, 1500].forEach((t) => later(pokeNow, t));
     if (!mo) {
-      // 打卡/切页/新建作战都会往 DOM 里塞新元素，弹层也会从 hidden 变可见；
-      // 两类变化都要重新扫一遍，否则输入框、对话框永远挂不上玻璃。
+      // 4.4：只盯 body 自身属性/直接子节点，四类浮层目标各自挂 attributes 观察；
+      // 不再监听整棵子树与全局 scroll，流式 token 不会反复触发扫描。
       mo = new MutationObserver(() => {
-        // 流式输出时每个 token 都会触发一次 mutation，扫得不能太勤。
+        if (!active) return;
         clearTimeout(scanTimer);
-        scanTimer = setTimeout(() => { if (!active) return; scan(); pokeNow(); }, 220);
+        scanTimer = setTimeout(() => { if (!active) return; scan(); pokeNow(); }, 120);
       });
       mo.observe(document.body, {
         attributes: true,
-        attributeFilter: ['hidden', 'class'],
+        attributeFilter: ['data-glass', 'data-theme', 'data-fx', 'class'],
         childList: true,
-        subtree: true,
       });
     }
     addEventListener('scroll', onScroll, true);
@@ -430,9 +466,17 @@
   function deactivate() {
     active = false;
     if (mo) { mo.disconnect(); mo = null; }
+    for (const tmo of targetMos) { try { tmo.disconnect(); } catch (e) {} }
+    targetMos.clear();
+    for (const el of targetEls) { try { delete el._glassMo; } catch (e) {} }
+    targetEls.clear();
+    for (const id of timers) clearTimeout(id);
+    timers.clear();
     removeEventListener('scroll', onScroll, true);
     removeEventListener('resize', onScroll);
     clearTimeout(timer);
+    clearTimeout(scanTimer);
+    timer = 0; scanTimer = 0;
     detachAll();
   }
 
@@ -446,11 +490,17 @@
   function watchBody() {
     syncAurora();
     try {
+      let lastSig = '';
       new MutationObserver(() => {
+        const b = document.body;
+        const sig = (b.dataset.glass || '') + '|' + (b.dataset.theme || '') + '|' + (b.dataset.fx || '') + '|' + b.classList.contains('fx-lite');
+        const changed = sig !== lastSig;
+        lastSig = sig;
         syncAurora();
         // 开机结束：正片的玻璃这时才挂；开机期间积压的场景也重拍一次
-        if (!document.body.classList.contains('booting')) {
-                if (wantActive && !active) activate();
+        if (!b.classList.contains('booting')) {
+          if (wantActive && !active) activate();
+          else if (changed && active) poke();
         }
       }).observe(document.body, {
         attributes: true,

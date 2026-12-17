@@ -616,3 +616,341 @@ body.ark-ui .hud .unit-card:not(.unit-open) .u-act { display: none; }
 .unit-card.unit-open .hud-more,
 .unit-card:hover .hud-more { color: var(--amber); opacity: 1; }
 .unit-card.unit-open .hud-more { transform: rotate(90deg); }
+
+/* A3：阅读历史时后台完成 / 流式更新，不抢滚动，只提示可回到底部 */
+.back-bottom {
+  position: fixed;
+  z-index: 90;
+  padding: 6px 12px;
+  border: 1px solid var(--amber);
+  border-radius: 999px;
+  background: var(--panel, #1b1d22);
+  color: var(--amber);
+  font: 500 12px/1.2 var(--f-ui, sans-serif);
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .35);
+  white-space: nowrap;
+  max-width: calc(100vw - 16px);
+}
+.back-bottom:hover { background: var(--amber); color: #111; }
+.back-bottom[hidden] { display: none; }
+
+/* A1：作战列表虚拟窗口的上下占位块 */
+.op-list > li.op-spacer {
+  display: block;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  min-height: 0;
+  overflow: hidden;
+  pointer-events: none;
+  list-style: none;
+  background: none !important;
+}
+.op-list > li.op-spacer::before,
+.op-list > li.op-spacer::after { content: none !important; display: none !important; }
+
+/* A2：系统日志分块绘制，视口外的旧块跳过排版 */
+.sys-log > .log-chunk,
+.sys-log > .log-trunc {
+  display: block;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 96px;
+}
+.sys-log > .log-trunc { color: var(--amber); }
+
+
+/* ============ 4.2.30：小窗正文、阅读、对比度与特效预算 ============ */
+
+body.ark-ui {
+  --read-fs: 14px; --read-lh: 1.72; --read-code-fs: 13px; --read-code-lh: 1.58;
+  --side-l: 272px; --side-r: 306px;
+  --focus-ring: #ffb95c;
+}
+body.ark-ui[data-reading="comfortable"] {
+  --read-fs: 15.5px; --read-lh: 1.78; --read-code-fs: 13.5px; --read-code-lh: 1.62;
+}
+body.ark-ui[data-theme="light"] { --bone-3: #5f5d55; --focus-ring: #8a4d00; }
+body.ark-ui[data-theme="dark"] { --bone-3: #98968e; }
+body.ark-ui :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+
+/* --- 4.2 阅读：只调内容层字号与行距 --- */
+body.ark-ui .msg .body,
+body.ark-ui .msg .bubble { font-size: var(--read-fs); line-height: var(--read-lh); }
+body.ark-ui .md { line-height: var(--read-lh); }
+body.ark-ui .md pre code,
+body.ark-ui .tool .t-detail pre { font-size: var(--read-code-fs); line-height: var(--read-code-lh); }
+body.ark-ui .md table { font-size: var(--read-fs); }
+body.ark-ui .md code { overflow-wrap: anywhere; word-break: break-word; cursor: copy; }
+body.ark-ui .md code:hover { border-color: var(--amber); }
+
+/* 背景减弱：保留页边与空状态，正文/代码下方扫描纹、网格、准星降下来 */
+body.ark-ui[data-theme="light"] .feed {
+  background-image: repeating-linear-gradient(180deg,
+    transparent 0 31px, rgba(18, 18, 14, .032) 31px 32px);
+}
+body.ark-ui .vd-dots::before { opacity: .15; }
+body.ark-ui[data-theme="light"] .vd-dots::before { opacity: .07; }
+body.ark-ui .vd-reticle { opacity: .16; }
+body.ark-ui .vd-reticle b::before,
+body.ark-ui .vd-reticle b::after { background: rgba(var(--amber-rgb), .13); }
+body.ark-ui .vd-sweep { opacity: .45; }
+
+/* 代码块：头部独立，复制按钮不压第一行；长代码可折叠 */
+body.ark-ui .md .code-box {
+  position: relative; margin: 0 0 .9em; border: 1px solid var(--line);
+  background: var(--code-bg); max-width: 100%; overflow: hidden;
+}
+body.ark-ui .md .code-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 4px 8px 4px 10px; border-bottom: 1px solid rgba(236, 233, 225, .12);
+  background: #121216;
+}
+body.ark-ui .md .code-head .lang {
+  position: static; padding: 0; background: transparent; color: #d2cfc6;
+  font: 500 10.5px/1.2 var(--f-mono); letter-spacing: .12em; text-transform: uppercase;
+}
+body.ark-ui .md .code-box .copy {
+  position: static; margin: 0; padding: 1px 7px; font-size: 11px; line-height: 1.5;
+  color: #d2cfc6; background: transparent; border: 1px solid rgba(236, 233, 225, .24);
+  cursor: pointer;
+}
+body.ark-ui .md .code-box .copy:hover { color: #fff; border-color: #fff; }
+body.ark-ui .md .code-box pre {
+  margin: 0; border: 0; padding: 10px 12px; background: transparent;
+  overflow-x: auto; max-width: 100%; white-space: pre;
+}
+body.ark-ui .md .code-box.code-long:not(.expanded) pre { max-height: 360px; overflow: hidden; }
+body.ark-ui .md .code-box .code-more {
+  display: block; width: 100%; padding: 5px 8px; border: 0;
+  border-top: 1px solid rgba(236, 233, 225, .12); background: #121216;
+  color: var(--amber); font: 500 11px/1.4 var(--f-mono); cursor: pointer;
+}
+body.ark-ui .md .code-box .code-more:hover { background: #1a1a20; }
+body.ark-ui .tk-c { color: #a5a299; }
+body.ark-ui .md pre .lang { color: #d2cfc6; }
+
+/* 表格只在自身容器内横向滚动 */
+body.ark-ui .md .table-wrap { max-width: 100%; overflow-x: auto; margin: 0 0 .9em; }
+body.ark-ui .md .table-wrap table {
+  display: table; margin: 0; max-width: none; overflow: visible;
+}
+
+/* 工具聚合：默认只展示失败 / 等待授权 / 执行中，展开保留原顺序 */
+body.ark-ui details.tool-grp {
+  margin: 4px 0 6px; border: 1px solid var(--line-soft);
+  background: rgba(var(--amber-rgb), .025);
+}
+body.ark-ui details.tool-grp > summary {
+  cursor: pointer; padding: 5px 10px; list-style: none;
+  font: 500 11.5px/1.5 var(--f-mono); color: var(--bone-2);
+  display: flex; align-items: center; gap: 6px;
+}
+body.ark-ui details.tool-grp > summary::-webkit-details-marker { display: none; }
+body.ark-ui details.tool-grp > summary::before {
+  content: '▸'; display: inline-block; transition: transform .15s; font-size: 10px;
+}
+body.ark-ui details.tool-grp[open] > summary::before { transform: rotate(90deg); }
+body.ark-ui details.tool-grp .tg-list {
+  display: flex; flex-direction: column; gap: 4px; padding: 2px 6px 6px 12px;
+}
+body.ark-ui details.tool-grp:not([open]) .tg-list > .tool:not(.tg-key) { display: none !important; }
+body.ark-ui .tool .t-detail .t-copy {
+  float: right; margin: 0 0 4px 8px; padding: 1px 7px; font-size: 11px;
+  color: var(--bone-2); background: transparent; border: 1px solid var(--line);
+  cursor: pointer;
+}
+body.ark-ui .tool .t-detail .t-copy:hover { color: var(--amber); border-color: var(--amber); }
+
+/* --- 4.1 标题栏侧栏开关与折叠 --- */
+body.ark-ui .titlebar .tb-side-btns {
+  margin-left: auto; display: flex; align-items: center; gap: 2px;
+  height: 100%; padding: 0 4px; -webkit-app-region: no-drag;
+}
+body.ark-ui .titlebar .tb-win { margin-left: 4px; }
+body.ark-ui .tb-side-btn {
+  width: 28px; height: 26px; display: grid; place-items: center;
+  background: transparent; border: 1px solid transparent; color: var(--bone-2); cursor: pointer;
+}
+body.ark-ui .tb-side-btn:hover { background: var(--ink-3); color: var(--bone); }
+body.ark-ui .tb-side-btn[aria-pressed="true"] { color: var(--amber); border-color: var(--line); }
+body.ark-ui .tb-side-btn svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.1; }
+@media (max-width: 1400px) { body.ark-ui { --side-l: 248px; --side-r: 286px; } }
+@media (max-width: 1240px) { body.ark-ui { --side-l: 224px; --side-r: 268px; } }
+@media (max-width: 1120px) { body.ark-ui { --side-l: 208px; --side-r: 0px; } }
+@media (max-width: 1000px) { body.ark-ui { --side-l: 200px; } }
+body.ark-ui.side-left-collapsed .shell {
+  grid-template-columns: minmax(0, 1fr) var(--side-r, 306px) !important;
+}
+body.ark-ui.side-right-collapsed .shell {
+  grid-template-columns: var(--side-l, 272px) minmax(0, 1fr) !important;
+}
+body.ark-ui.side-left-collapsed.side-right-collapsed .shell {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+body.ark-ui.side-left-collapsed .shell > .sidebar { display: none !important; }
+body.ark-ui.side-right-collapsed .shell > .hud { display: none !important; }
+@media (max-width: 1120px) {
+  body.ark-ui.side-left-collapsed .shell,
+  body.ark-ui.side-left-collapsed.side-right-collapsed .shell {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+}
+
+/* --- 4.1 窄窗「状态」按钮与抽屉 --- */
+body.ark-ui .hud-toggle { display: none; }
+body.ark-ui .hud-badge {
+  display: inline-block; min-width: 16px; height: 16px; padding: 0 4px;
+  border-radius: 8px; background: var(--red); color: #fff;
+  font: 600 10px/16px var(--f-mono); text-align: center; vertical-align: middle;
+}
+body.ark-ui .hud-badge[hidden], body.ark-ui .hud-toggle[hidden] { display: none !important; }
+body.ark-ui .hud-close {
+  display: none; position: absolute; top: 8px; right: 8px; z-index: 3;
+  width: 28px; height: 28px; place-items: center; padding: 0;
+  background: var(--ink-2); border: 1px solid var(--line); color: var(--bone);
+  font-size: 18px; line-height: 1; cursor: pointer;
+}
+body.ark-ui .hud-close:hover { color: var(--amber); border-color: var(--amber); }
+body.ark-ui .hud-backdrop {
+  position: fixed; inset: 0; z-index: 78; background: rgba(0, 0, 0, .38);
+}
+body.ark-ui .hud-backdrop[hidden] { display: none !important; }
+@media (max-width: 1120px) {
+  body.ark-ui .hud-toggle {
+    display: inline-flex; align-items: center; gap: 4px; flex: none;
+    height: 26px; padding: 0 9px; margin-left: 4px;
+    border: 1px solid var(--line); background: var(--ink-2);
+    color: var(--bone); font: 500 11px/1 var(--f-display);
+    letter-spacing: .06em; cursor: pointer; white-space: nowrap;
+  }
+  body.ark-ui .hud-toggle:hover { border-color: var(--amber); color: var(--amber); }
+  body.ark-ui .hud-backdrop { display: block; }
+  body.ark-ui #hudPanel {
+    display: none; position: fixed; top: 34px; bottom: 24px; right: 0;
+    width: min(340px, 88vw); z-index: 82; padding-top: 40px;
+    background: var(--ink-1); border-left: 1px solid var(--line);
+    box-shadow: -10px 0 30px rgba(0, 0, 0, .35); overflow-y: auto;
+  }
+  body.ark-ui.hud-drawer-open #hudPanel { display: flex !important; }
+  body.ark-ui.hud-drawer-open .hud-close { display: grid; }
+  body.ark-ui.hud-drawer-open #hudBackdrop { display: block !important; }
+}
+
+/* --- 4.1 输入区动态高度与展开编辑 --- */
+body.ark-ui .composer textarea { overflow-y: auto; }
+body.ark-ui .cmp-head-r {
+  display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+  min-width: 196px; flex: none; min-height: 20px;
+}
+body.ark-ui .cmp-expand {
+  flex: none; padding: 2px 8px; border: 1px solid var(--line);
+  background: transparent; color: var(--bone-2);
+  font: 500 10.5px/1.4 var(--f-display); cursor: pointer;
+}
+body.ark-ui .cmp-expand:hover { color: var(--amber); border-color: var(--amber); }
+body.ark-ui .composer.expanded { box-shadow: 0 0 0 1px var(--amber), 0 -8px 28px rgba(0, 0, 0, .25); }
+body.ark-ui .run-phase {
+  font: 500 11px/1 var(--f-mono); padding: 2px 7px; border: 1px solid var(--line);
+  color: var(--bone-2); white-space: nowrap;
+}
+body.ark-ui .run-phase[hidden] { display: none; }
+body.ark-ui .run-phase.busy { color: var(--amber); border-color: var(--amber); }
+body.ark-ui .run-phase.wait { color: var(--danger-ink); border-color: currentColor; }
+body.ark-ui .run-phase.stop { color: var(--bone-2); }
+body.ark-ui .run-phase.ok { color: var(--green); border-color: currentColor; opacity: .85; }
+body.ark-ui .run-phase.warn { color: var(--danger-ink); border-color: currentColor; }
+body.ark-ui .save-state {
+  display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px;
+  min-width: 118px; font: 500 11px/1 var(--f-mono); color: var(--bone-2);
+  white-space: nowrap;
+}
+body.ark-ui .save-state[hidden] { display: none; }
+body.ark-ui .save-state .ss-text { display: inline-block; min-width: 48px; text-align: right; }
+body.ark-ui .save-state.ok { opacity: .55; }
+body.ark-ui .save-state.busy { color: var(--amber); }
+body.ark-ui .save-state.fail { color: var(--danger-ink); }
+body.ark-ui .save-state .ss-retry,
+body.ark-ui .save-state .ss-reason {
+  padding: 1px 6px; border: 1px solid currentColor; background: transparent;
+  color: inherit; font: 500 10.5px/1.4 var(--f-display); cursor: pointer;
+}
+body.ark-ui .save-state .ss-retry:hover,
+body.ark-ui .save-state .ss-reason:hover { background: rgba(var(--amber-rgb), .12); }
+body.ark-ui .save-state button[hidden] { display: none; }
+@media (max-height: 720px) {
+  body.ark-ui .composer .cmp-head { padding-top: 4px; padding-bottom: 2px; }
+  body.ark-ui .cmp-hint { display: none; }
+  body.ark-ui .composer .ark-load { display: none; }
+}
+body.ark-ui .send-swap {
+  position: relative; display: inline-grid; grid-template-areas: "btn";
+  align-items: center; justify-items: stretch; flex: none;
+}
+body.ark-ui .send-swap > button { grid-area: btn; min-width: 92px; }
+body.ark-ui .send-swap > button[hidden] {
+  display: inline-flex !important; visibility: hidden; pointer-events: none; opacity: 0;
+}
+
+/* --- 4.1 右缘游标与遥测命中区 --- */
+body.ark-ui .v-cursor {
+  right: 2px; width: 28px; height: 28px;
+  top: calc(87px + (100% - 162px) * var(--p, 1));
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 4px;
+}
+body.ark-ui .v-cursor i { top: 12.5px; right: 6px; }
+body.ark-ui .v-cursor:hover i { height: 5px; top: 11.5px; }
+body.ark-ui .v-cursor:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+body.ark-ui .sh-tele { overflow: visible; }
+body.ark-ui .sh-load {
+  position: relative; min-height: 28px; padding-block: 0;
+  margin-top: -7.5px; margin-bottom: -7.5px;
+}
+body.ark-ui .sh-load:focus-visible {
+  outline: 2px solid var(--focus-ring); outline-offset: -2px;
+  background: rgba(var(--amber-rgb), .12);
+}
+
+/* --- 4.4 轻量与减少动态效果：清掉流体材质剩余循环 --- */
+body.ark-ui.fx-lite .holo-sweep,
+body.ark-ui[data-fx="off"] .holo-sweep {
+  display: none !important; animation: none !important;
+}
+body.ark-ui.fx-lite .holo-cursor::after,
+body.ark-ui[data-fx="off"] .holo-cursor::after { animation: none !important; }
+body.ark-ui.fx-lite .br-radar::after,
+body.ark-ui[data-fx="off"] .br-radar::after { animation: none !important; display: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  body.ark-ui .holo-sweep,
+  body.ark-ui .holo-cursor::after,
+  body.ark-ui .br-radar::after { animation: none !important; display: none !important; }
+}
+
+/* --- 4.2.31 读取失败的可重试/只读错误面板（绝不覆盖原文件） --- */
+body.ark-ui .load-error {
+  position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%);
+  z-index: 40; width: min(460px, calc(100% - 48px));
+  padding: 16px 18px 14px; border-radius: 10px;
+  background: var(--ink-1); color: var(--bone);
+  border: 1px solid rgba(var(--amber-rgb), .65);
+  box-shadow: 0 14px 44px rgba(0, 0, 0, .42);
+  text-align: left;
+}
+body.ark-ui .load-error[hidden] { display: none !important; }
+body.ark-ui .load-error b {
+  display: block; margin-bottom: 6px; font-size: 13.5px; letter-spacing: .02em;
+  color: var(--amber-ink, #e2b25a);
+}
+body.ark-ui .load-error p {
+  margin: 0 0 12px; font-size: 12px; line-height: 1.65; color: var(--bone-2);
+  overflow-wrap: anywhere;
+}
+body.ark-ui .load-error-actions { display: flex; justify-content: flex-end; gap: 8px; }
+body.ark-ui .load-error-actions button {
+  min-height: 28px; padding: 0 12px; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--line); background: var(--ink-2); color: var(--bone);
+  font-size: 12px;
+}
+body.ark-ui .load-error-actions button:hover { background: var(--ink-3); }
+body.ark-ui .load-error-actions button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }

@@ -135,8 +135,13 @@
         while (i < lines.length && !lines[i].trim().startsWith(mark)) buf.push(lines[i++]);
         i++;
         const code = buf.join('\n');
-        html += '<pre>' + (lang ? '<span class="lang">' + esc(lang) + '</span>' : '') +
-          '<button class="copy" data-copy>复制</button><code>' + highlight(code, lang) + '</code></pre>';
+        const long = buf.length > 24 || code.length > 2400;
+        html += '<div class="code-box' + (long ? ' code-long' : '') + '">' +
+          '<div class="code-head"><span class="lang">' + esc(lang || 'code') + '</span>' +
+          '<button type="button" class="copy" data-copy>复制</button></div>' +
+          '<pre><code>' + highlight(code, lang) + '</code></pre>' +
+          (long ? '<button type="button" class="code-more" data-more aria-expanded="false" data-total="' + buf.length + '">展开全部 ' + buf.length + ' 行</button>' : '') +
+          '</div>';
         continue;
       }
       if (!line.trim()) { i++; continue; }
@@ -162,7 +167,7 @@
           const r = cells(lines[i++]);
           t += '<tr>' + head.map((_, k) => '<td' + (aligns[k] ? ' style="text-align:' + aligns[k] + '"' : '') + '>' + inline(r[k] || '') + '</td>').join('') + '</tr>';
         }
-        html += t + '</tbody></table>';
+        html += '<div class="table-wrap">' + t + '</tbody></table></div>';
         continue;
       }
 
@@ -201,7 +206,11 @@
         !/^\s*(```|~~~|#{1,6}\s|>|([-*+]|\d+[.)])\s+)/.test(lines[i]) &&
         !(lines[i].includes('|') && i + 1 < lines.length && isTableSep(lines[i + 1]))) buf.push(lines[i++]);
       if (!buf.length) { buf.push(lines[i++]); }
-      html += '<p>' + buf.map(inline).join('<br>') + '</p>';
+      // 长段落（如上百 KB 的日志正文）若每行都插 <br>，一条消息就是几千个节点，
+      // 滚动、恢复位置、展开历史时浏览器都要排一遍这些行。行数多时改用 pre-wrap
+      // 保留换行，整段只生成一个文本节点，视觉效果不变。
+      if (buf.length > 24) html += '<p class="ml">' + buf.map(inline).join('\n') + '</p>';
+      else html += '<p>' + buf.map(inline).join('<br>') + '</p>';
     }
     return html;
   }

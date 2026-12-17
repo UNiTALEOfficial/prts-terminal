@@ -35,6 +35,7 @@ contextBridge.exposeInMainWorld('prts', {
   zones: {
     onHealed: (cb) => sub('zones:healed', cb),
     onSuggested: (cb) => sub('zones:suggested', cb),
+    background: () => inv('zones:background'),
     suggest: (cwd) => inv('zones:suggest', cwd),
     confirm: (opts) => inv('zones:confirm', opts)
   },

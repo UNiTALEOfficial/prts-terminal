@@ -49,6 +49,7 @@ const DEFAULTS = {
   backgroundRun: true,       // 收进托盘时作战继续跑，结束时用系统通知提醒
   autoUpdate: true,          // 每次打开时静默检查 GitHub 上的新版本
   memoryScope: 'all',        // 长期记忆注入范围：all 全部 | preferences 仅偏好/项目约定 | off 关闭
+  reading: 'standard',       // 阅读字号：standard 标准 | comfortable 舒适
   gpuCompat: false           // 经实测启用的显卡兼容选项（忽略 GPU 黑名单 / 强制独显）
 };
 
@@ -264,6 +265,7 @@ function loadConfigRaw() {
   // 只有仍然停在旧默认值上的配置才迁移；博士自己改过的保持原样。
   if (c.systemAppend === LEGACY_APPEND) { c.systemAppend = DEFAULT_APPEND; migrated = true; }
   if (!['all', 'preferences', 'off'].includes(c.memoryScope)) c.memoryScope = 'all';
+  if (!['standard', 'comfortable'].includes(c.reading)) c.reading = 'standard';
   c.gpuCompat = c.gpuCompat === true;
   // 当前选中的模型可能已经被删掉、或者换了 Base URL 之后失效了。
   // 以前照旧拿它去开战，每次都是 model not found；这里自愈：列表里没有就落回默认。
@@ -395,7 +397,7 @@ function getPublicConfig() {
   };
 }
 
-const SIMPLE_KEYS = ['fastModel', 'maxThinkingTokens', 'contextWindow', 'permissionMode', 'defaultCwd', 'gitBashPath', 'systemAppend', 'bootAnimation', 'bootSound', 'soundVolume', 'score', 'fx', 'theme', 'scheme', 'glass', 'active', 'effort', 'closeAction', 'backgroundRun', 'autoUpdate', 'memoryScope', 'gpuCompat'];
+const SIMPLE_KEYS = ['fastModel', 'maxThinkingTokens', 'contextWindow', 'permissionMode', 'defaultCwd', 'gitBashPath', 'systemAppend', 'bootAnimation', 'bootSound', 'soundVolume', 'score', 'fx', 'theme', 'scheme', 'glass', 'active', 'effort', 'closeAction', 'backgroundRun', 'autoUpdate', 'memoryScope', 'reading', 'gpuCompat'];
 function setConfig(patch) {
   const c = loadConfigRaw();
   for (const k of SIMPLE_KEYS) if (patch[k] !== undefined) c[k] = patch[k];
@@ -648,17 +650,47 @@ function parseHeader(text) {
   if (!m) return null;
   try { return JSON.parse(text.slice(0, m.index).replace(/\s*$/, '') + '\n}'); } catch { return null; }
 }
+// 4.2.31：列表摘要与部署区域扫描都会读同一文件的头部。用 file + mtimeMs + size
+// 作为键缓存解析结果，两处复用一次扫描；文件被保存 / 删除 / 临时文件恢复时主动失效。
+const headerCache = new Map();
+const HEADER_CACHE_MAX = 256;
+let headerHits = 0, headerMisses = 0;
+function cacheHeader(file, mtimeMs, size, head) {
+  if (!head) return;
+  headerCache.delete(file);
+  headerCache.set(file, { mtimeMs, size, head });
+  while (headerCache.size > HEADER_CACHE_MAX) headerCache.delete(headerCache.keys().next().value);
+}
+function cacheInfo() {
+  return { entries: headerCache.size, hits: headerHits, misses: headerMisses, limit: HEADER_CACHE_MAX };
+}
 async function readHeaderAsync(file) {
+  let st;
+  try { st = await fs.promises.stat(file); }
+  catch { headerCache.delete(file); return null; }
+  const hit = headerCache.get(file);
+  if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) {
+    headerHits++;
+    headerCache.delete(file); headerCache.set(file, hit);      // LRU：命中的挪到末尾
+    return hit.head;
+  }
+  if (hit) headerCache.delete(file);
+  headerMisses++;
   let fh;
   try { fh = await fs.promises.open(file, 'r'); } catch { return null; }
   try {
-    const size = (await fh.stat()).size;
-    if (size <= LIST_HEAD) return parseHeader((await fh.readFile()).toString('utf8'));
-    const buf = Buffer.allocUnsafe(LIST_HEAD);
-    const { bytesRead } = await fh.read(buf, 0, LIST_HEAD, 0);
-    const head = parseHeader(buf.toString('utf8', 0, bytesRead));
-    // 头部里没撞到 items（极少见：某条记录的 todos 特别长）就老实整份读
-    return head && head.id ? head : readJsonAsync(file, null);
+    st = await fh.stat();
+    let head;
+    if (st.size <= LIST_HEAD) head = parseHeader((await fh.readFile()).toString('utf8'));
+    else {
+      const buf = Buffer.allocUnsafe(LIST_HEAD);
+      const { bytesRead } = await fh.read(buf, 0, LIST_HEAD, 0);
+      head = parseHeader(buf.toString('utf8', 0, bytesRead));
+      // 头部里没撞到 items（极少见：某条记录的 todos 特别长）就老实整份读
+      if (!head || !head.id) head = await readJsonAsync(file, null);
+    }
+    cacheHeader(file, st.mtimeMs, st.size, head);
+    return head;
   } catch { return null; } finally { await fh.close(); }
 }
 // 限制同时打开的文件数：几百份记录时不会一次打开几百个句柄（EMFILE）
@@ -757,6 +789,7 @@ function cleanupTmp() {
       } else skipped++;
     } catch { skipped++; }
   }
+  headerCache.clear();               // 恢复可能改名/改写了主文件，摘要缓存整体作废
   return { recovered, removed, skipped };
 }
 async function rawListSessions() {
@@ -852,19 +885,32 @@ function takeHealReport() { const r = lastHealReport; lastHealReport = []; retur
 
 // 部署区域扫描不再挡在读取前面：先把手里的记录交出去让界面画起来，扫完把建议推给界面。
 let healStarted = false;
+let healPromise = null;
 function healInBackground(onDone) {
-  if (healStarted) return;
+  if (healStarted) return healPromise || Promise.resolve([]);
   healStarted = true;
-  scanZones()
-    .then((r) => { if (r && r.length && onDone) onDone(r); })
-    .catch(() => { /* 扫描失败不影响正常使用 */ });
+  healPromise = scanZones()
+    .then((r) => { const list = Array.isArray(r) ? r : []; if (onDone) onDone(list); return list; })
+    .catch(() => { if (onDone) onDone([]); return []; });   // 扫描失败不影响正常使用
+  return healPromise;
 }
 async function listSessions() {
   return rawListSessions();
 }
-function loadSession(id) {
+// 读取整条记录改成异步：大存档不再卡住主进程；文件不存在返回 null，
+// 读不了 / JSON 损坏则抛错，让渲染层显示可重试的错误而不是当空记录覆盖原文件。
+async function loadSession(id) {
   if (!isValidId(id)) return null;
-  return readJson(path.join(sessDir(), id + '.json'), null);
+  const file = path.join(sessDir(), id + '.json');
+  let text;
+  try { text = await fs.promises.readFile(file, 'utf8'); }
+  catch (e) { if (e && e.code === 'ENOENT') return null; throw e; }
+  let obj;
+  try { obj = JSON.parse(text); } catch { throw new Error('存档内容不是合法 JSON'); }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj) || obj.id !== id) {
+    throw new Error('存档内容与记录不匹配');
+  }
+  return obj;
 }
 
 // 渲染层提交的是序列化好的文本（见 app.js 的 persist）：
@@ -939,6 +985,7 @@ async function writeSessionText(id, text) {
     if (st.size !== Buffer.byteLength(text, 'utf8')) throw new Error('临时文件长度不一致');
     if (text.length <= 2 * 1024 * 1024) JSON.parse(text);
     await fs.promises.rename(tmp, file);
+    headerCache.delete(file);
     return true;
   } catch (e) {
     try { await fs.promises.rename(tmp, tmp.replace(/\.tmp$/, '') + '.failed-' + Date.now()); }
@@ -1029,6 +1076,7 @@ function deleteSession(id) {
     const file = path.join(sessDir(), id + '.json');
     try {
       await fs.promises.unlink(file);
+      headerCache.delete(file);
     } catch (e) {
       if (!(e && e.code === 'ENOENT')) { deleted.delete(id); return false; }
     }
@@ -1146,5 +1194,5 @@ module.exports = {
   memDir, memDirPath, memoryPrompt, memoryPayload, memoryInfo, memoryScope,
   listSessions, loadSession, saveSession, savePatch, deleteSession, cleanupTmp,
   markInterruptedSession, mapLimit,
-  healZones, scanZones, healInBackground, takeHealReport, confirmZone, isValidId
+  healZones, scanZones, healInBackground, takeHealReport, confirmZone, isValidId, cacheInfo
 };
