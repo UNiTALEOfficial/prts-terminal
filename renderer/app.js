@@ -18,7 +18,8 @@
     reqQueue: [],
     pendingFiles: [],
     model: '',
-    logLines: 0
+    logLines: 0,
+    sending: new Set()       // 已锁定、正在等待选目录 / 发送前核验的会话
   };
   const elOf = new Map();  // item -> element
   const dirty = new Set();
@@ -156,45 +157,80 @@
   }
   const active = () => state.cache.get(state.activeId);
 
-  // 部署区域自动跟随：博士在外面把文件夹改了名 / 搬了家，主进程会把记录里的
-  // 新路径报上来。这里同步内存里的那份，右栏和顶栏才不会一直指着旧路径。
+  // 部署区域迁移：只有用户在确认框里点了候选 / 新目录之后，主进程才会按会话 ID
+  // 迁移并把实际变更报上来。这里只按 ID 同步内存里的那份，右栏、顶栏和附件路径
+  // 才不会一直指着旧路径。旧格式 [{ from, to }] 仅作兼容保留，不再主动触发。
   let pendingHealMsg = null;
-  function applyZonesHealed(list) {
-    if (!Array.isArray(list) || !list.length) return;
-    const map = new Map(list.map((x) => [x.from, x.to]));
-    const remap = (p) => {
-      if (typeof p !== 'string' || !p) return p;
-      for (const [from, to] of map) {
-        if (p.length > from.length && p.toLowerCase().startsWith((from + '\\').toLowerCase())) {
-          return to + p.slice(from.length);
-        }
-      }
-      return p;
-    };
-    for (const row of state.list) {
-      const to = map.get(row.cwd);
-      if (to) row.cwd = to;
-    }
-    for (const s of state.cache.values()) {
-      const to = map.get(s.cwd);
-      if (to) s.cwd = to;
-      // 附件路径主进程已经改过磁盘上的那份；内存里这份不跟着改，
-      // 下一次整份保存就会把旧路径写回去，白修一遍。
-      for (const it of s.items || []) {
-        if (Array.isArray(it.files)) { it.files = it.files.map(remap); window.PRTSText.bump(it); }
-      }
-    }
-    renderHud();
-    renderHead();
-    renderList();            // 侧栏那行「部署区域」的小标签也要跟着换
-    const first = list[0];
-    const msg = list.length === 1
-      ? '部署区域已自动跟随：' + baseName(first.from) + ' → ' + baseName(first.to)
-      : '部署区域已自动跟随：' + list.length + ' 条作战记录已更新路径';
+  function zoneToast(msg) {
     // 这条消息是在开机动画还没结束时发出来的：提示条的层级低于开机画面，
     // 当场弹出来会被盖住、等动画放完又已经超时消失。攒着，进主界面时再说。
     if (document.getElementById('boot')) pendingHealMsg = msg;
     else toast(msg, 4600);
+  }
+  function applyZonesHealed(payload) {
+    const rawList = Array.isArray(payload) ? payload : (payload && Array.isArray(payload.applied) ? payload.applied : []);
+    const applied = rawList.filter((x) => x && x.id && x.ok !== false);
+    if (!applied.length) {
+      // 旧事件格式 [{from, to}]：只同步内存显示，不做任何路径猜测
+      const map = new Map(rawList.filter((x) => x && x.from && x.to).map((x) => [x.from, x.to]));
+      if (!map.size) return;
+      const remap = (p) => {
+        if (typeof p !== 'string' || !p) return p;
+        for (const [from, to] of map) {
+          if (p.length > from.length && p.toLowerCase().startsWith((from + '\\').toLowerCase())) return to + p.slice(from.length);
+        }
+        return p;
+      };
+      for (const row of state.list) { const to = map.get(row.cwd); if (to) row.cwd = to; }
+      for (const s of state.cache.values()) {
+        const to = map.get(s.cwd);
+        if (to) s.cwd = to;
+        for (const it of s.items || []) {
+          if (Array.isArray(it.files)) { it.files = it.files.map(remap); window.PRTSText.bump(it); }
+        }
+      }
+      if (payload && payload.defaultCwd) state.config.defaultCwd = payload.defaultCwd;
+      renderHud(); renderHead(); renderList();
+      const first = rawList[0];
+      const msg = rawList.length === 1
+        ? '部署区域已更新：' + baseName(first.from) + ' → ' + baseName(first.to)
+        : '部署区域已更新：' + rawList.length + ' 条作战记录已迁移';
+      zoneToast(msg);
+      return;
+    }
+    let missingCount = 0;
+    for (const a of applied) {
+      const id = a.id;
+      const row = state.list.find((x) => x.id === id);
+      if (row) row.cwd = a.to;
+      const s = state.cache.get(id);
+      if (!s) continue;
+      s.cwd = a.to;
+      window.PRTSText.forget(id);
+      for (const ch of (a.changes || [])) {
+        const it = s.items && s.items[ch.idx];
+        if (!it) continue;
+        if (Array.isArray(ch.files)) it.files = ch.files.slice();
+        if (Array.isArray(ch.filesMissing) && ch.filesMissing.length) it.filesMissing = ch.filesMissing.slice();
+        else delete it.filesMissing;
+        window.PRTSText.bump(it);
+        missingCount += (ch.filesMissing || []).length;
+      }
+      if (s.id === state.activeId) {
+        feedCache.delete(id);
+        renderFeed();
+      }
+    }
+    if (payload && !Array.isArray(payload) && payload.defaultCwd) state.config.defaultCwd = payload.defaultCwd;
+    renderHud();
+    renderHead();
+    renderList();            // 侧栏那行「部署区域」的小标签也要跟着换
+    const first = applied[0];
+    let msg = applied.length === 1
+      ? '部署区域已更新：' + baseName(first.from) + ' → ' + baseName(first.to)
+      : '部署区域已更新：' + applied.length + ' 条作战记录已迁移';
+    if (missingCount) msg += '（' + missingCount + ' 个附件在目标位置未找到，已标为缺失）';
+    zoneToast(msg);
   }
 
   // ---------------- 工具调用的中文名 ----------------
@@ -1006,7 +1042,20 @@
       const title = inp.value.replace(/\s+/g, ' ').trim();
       if (save && title && title !== entry.title) {
         let s = state.cache.get(id);
-        if (!s) { s = await api.sessions.load(id); if (s) { s.usage = normUsage(s.usage); state.cache.set(id, s); } }
+        if (!s) {
+          try { s = await api.sessions.load(id); } catch { s = null; }
+          if (!s) {
+            // 未落盘的会话被缓存淘汰过：按侧栏摘要重建，改名继续生效
+            const sum = state.list.find((x) => x.id === id);
+            if (sum) s = {
+              id: sum.id, code: sum.code || newCode(), title: sum.title || '', cwd: sum.cwd || '',
+              sdkSessionId: null, createdAt: sum.createdAt || now(), updatedAt: sum.updatedAt || now(),
+              usage: normUsage(null), todos: [], items: [], permMode: state.config.permissionMode || 'default',
+              imported: !!sum.imported, _unsaved: true
+            };
+          }
+          if (s) { s.usage = normUsage(s.usage); state.cache.set(id, s); }
+        }
         entry.title = title;
         if (s) { s.title = title; persist(s, true); }
         if (id === state.activeId) renderHead();
@@ -1218,18 +1267,23 @@
     }
   }
 
-  function renderAll() { renderList(); renderHead(); renderHud(); renderFeed(); }
+  function renderAll() { renderList(); renderHead(); renderHud(); renderFeed(); updateSaveState(); }
 
   // ---------------- 会话管理 ----------------
   // 打开会话是异步的：慢的加载回来时博士可能已经点了别的作战，
   // 以前会无条件把界面切回旧的那一个（之后发出的指令也跟着错位）。用序号作废过期结果。
   let openSeq = 0;
-  // 打开过的会话都留在内存里：只保留最近若干个，长期使用才不会一直涨
+  // 打开过的会话都留在内存里：只保留最近若干个，长期使用才不会一直涨。
+  // 未落盘的新会话、有草稿的会话、正在发送流程里的会话不能被挤掉——挤掉后
+  // 侧栏还有记录，内存与磁盘却都没有对应会话。
   function trimCache() {
     if (state.cache.size <= 10) return;
     for (const id of Array.from(state.cache.keys())) {
       if (state.cache.size <= 10) break;
-      if (id === state.activeId || state.runBySession.has(id)) continue;
+      if (id === state.activeId || state.runBySession.has(id) || state.sending.has(id)) continue;
+      const s = state.cache.get(id);
+      if (s && s._unsaved) continue;
+      if (drafts.has(id)) continue;
       state.cache.delete(id);
     }
   }
@@ -1250,15 +1304,30 @@
     autosize();
     renderAttach();
   }
+  function sessionKnown(id) {
+    return !!(id && (state.cache.has(id) || state.list.some((x) => x.id === id)));
+  }
   async function openSession(id) {
     if (state.activeId === id) return;
     saveDraft();
     const seq = ++openSeq;
     let s = state.cache.get(id);
     if (!s) {
-      s = await api.sessions.load(id);
+      let loaded = null;
+      try { loaded = await api.sessions.load(id); } catch { loaded = null; }
       if (seq !== openSeq) return;                    // 已经切到别的作战了
-      if (!s) { toast('作战记录读取失败'); return; }
+      if (!loaded) {
+        // 未落盘的新会话可能被缓存淘汰过：按侧栏摘要重建一份可继续发送的空会话
+        const sum = state.list.find((x) => x.id === id);
+        if (!sum) { toast('作战记录读取失败'); return; }
+        loaded = {
+          id: sum.id, code: sum.code || newCode(), title: sum.title || '', cwd: sum.cwd || '',
+          sdkSessionId: null, createdAt: sum.createdAt || now(), updatedAt: sum.updatedAt || now(),
+          usage: normUsage(null), todos: [], items: [], permMode: state.config.permissionMode || 'default',
+          imported: !!sum.imported, _unsaved: true
+        };
+      }
+      s = loaded;
       s.usage = normUsage(s.usage);
       state.cache.set(id, s);
     }
@@ -1266,6 +1335,7 @@
     trimCache();
     renderAll();
     loadDraft(id);
+    updateSaveState();
     const st = document.querySelector('.stage');
     st.classList.remove('swap'); void st.offsetWidth; st.classList.add('swap');
     $('input').focus();
@@ -1277,6 +1347,7 @@
     saveDraft();
     ++openSeq;                                     // 作废还在路上的 openSession，否则它回来会把界面拽回旧作战
     const s = newSession();
+    s._unsaved = true;
     state.cache.set(s.id, s);
     // 侧栏也要有这一条：以前只在第一次发送后才出现，
     // 发送前切走的话这个会话就既看不见也删不掉了
@@ -1285,6 +1356,7 @@
     trimCache();
     renderAll();
     loadDraft(s.id);
+    updateSaveState();
     $('input').focus();
   }
 
@@ -1299,12 +1371,15 @@
       if (window.cancelIdleCallback) cancelIdleCallback(idle);
       idleSaves.delete(id);
     }
+    const w = writers.get(id);
+    if (w) { clearTimeout(w.retryTimer); writers.delete(id); }
     const gone = await api.sessions.remove(id);
     if (gone === false) { toast('作战记录删除失败，文件可能被占用', 2600); return; }
     ++openSeq;                                     // 正在加载这条作战的话，让它回来时作废
     const old = state.cache.get(id);
     if (old) old._dead = true;                     // persist 的闭包里还攥着它，别再写盘
     state.cache.delete(id);
+    state.sending.delete(id);
     feedCache.delete(id);                          // 留着就是几 MB 的 DOM 白占内存
     winStart.delete(id);
     window.PRTSText.forget(id);                    // 拼文本用的那份也一起丢掉
@@ -1316,125 +1391,359 @@
       else startNew();
     }
     renderList();
+    updateSaveState();
   }
 
   const saveTimers = new Map();
   const idleSaves = new Map();     // sid -> 已排进空闲队列的保存句柄（删除作战时要能撤掉）
-  let saveWarnAt = 0;
+  // 每条会话的写入状态：rev 只在主进程确认落盘后才推进；同一时刻只允许一个在途写入，
+  // 期间的新改动合并到最新脏快照里，等这次回包后再写。
+  const writers = new Map();       // sid -> { rev, inflight, dirty, retryTimer, status }
+  function writerOf(id) {
+    let w = writers.get(id);
+    if (!w) { w = { rev: null, inflight: false, dirty: false, retryTimer: 0, status: '', failNotifiedAt: 0 }; writers.set(id, w); }
+    return w;
+  }
+  function updateSaveState() {
+    const el = $('saveState');
+    if (!el) return;
+    const s = active();
+    const w = s && writers.get(s.id);
+    let t = '', cls = '';
+    if (w && w.inflight) { t = '保存中…'; cls = 'busy'; }
+    else if (w && w.status === 'failed') { t = '保存失败，将重试'; cls = 'fail'; }
+    else if (w && (w.dirty || saveTimers.has(s.id) || idleSaves.has(s.id))) { t = '待保存'; cls = 'wait'; }
+    else if (w && w.status === 'ok') { t = '已保存'; cls = 'ok'; }
+    if (el.textContent !== t) el.textContent = t;
+    const full = 'vf-save' + (cls ? ' ' + cls : '');
+    if (el.className !== full) el.className = full;
+    el.hidden = !t;
+  }
+
   function persist(s, immediate) {
+    if (!s || !s.id || s._dead) return;
     if (!s.items.length) return;
+    const w = writerOf(s.id);
+    w.dirty = true;
+    clearTimeout(saveTimers.get(s.id));
+    saveTimers.delete(s.id);
+    if (immediate) {
+      const idle = idleSaves.get(s.id);
+      if (idle !== undefined) {
+        if (window.cancelIdleCallback) cancelIdleCallback(idle);
+        idleSaves.delete(s.id);
+      }
+      w.dirty = true;
+      kickWriter(s);
+      return;
+    }
+    updateSaveState();
     const doSave = () => {
       saveTimers.delete(s.id);
       // 长作战一次保存要整份序列化再跨进程送过去（几 MB），压在流式输出中间就是
       // 每两秒一顿的「一卡一卡」。所以等到浏览器空闲再动手。
       const run = () => {
         idleSaves.delete(s.id);
-        // 整份序列化成文本送过去（见 persist.js：只有变了的尾巴会重新序列化）。
-        // 以前是先整个深拷贝一份、跨进程送几 MB 的对象图，主进程再 stringify ——
-        // 一份 7 MB 的作战记录光这几步就要 50ms 以上，而且整套都在主线程上跑。
-        const r = window.PRTSText.sessionText(s);
-        if (!r) return;
-        // 磁盘满 / 文件被占用时以前是完全静默的：界面照常，重启后这段对话就没了
-        const warn = (ok) => {
-          if (ok === false && Date.now() - saveWarnAt > 20000) {
-            saveWarnAt = Date.now();
-            toast('作战记录保存失败，请检查磁盘空间', 3200);
-          }
-        };
-        const full = () => api.sessions.save(r.text).then(warn);
-        // 只送变了的后半截：整份 20 MB 跨进程拷贝一次要 120ms 以上，压在流式输出
-        // 中间就是「作战越长越卡」的主因。主进程对不上号（重启过 / 缓存被挤掉）
-        // 会回 needFull，那就整份重发一次。
-        if (r.from > 0) {
-          api.sessions.savePatch(s.id, r.base, r.headLen, r.from, r.anchor, r.text.slice(0, r.headLen), r.text.slice(r.from))
-            .then((res) => (res && res.needFull ? full() : warn(res && res.ok)))
-            .catch(() => { /* 主进程已经兜底，不再重复提示 */ });
-        } else full();
+        kickWriter(s);
       };
-      if (!immediate && s.items.length > 120 && window.requestIdleCallback) {
+      if (s.items.length > 120 && window.requestIdleCallback) {
         idleSaves.set(s.id, requestIdleCallback(run, { timeout: 4000 }));
+        updateSaveState();
       } else {
         run();
       }
     };
-    clearTimeout(saveTimers.get(s.id));
-    if (immediate) doSave();
     // 长作战的保存间隔跟着拉长：记录越大越不值得每 2.5 秒写一次盘
-    else saveTimers.set(s.id, setTimeout(doSave, s.items.length > 120 ? 8000 : 2500));
+    saveTimers.set(s.id, setTimeout(doSave, s.items.length > 120 ? 8000 : 2500));
+  }
+
+  function kickWriter(s) {
+    if (!s || s._dead || !state.cache.has(s.id)) return;
+    const w = writerOf(s.id);
+    if (w.inflight) { w.dirty = true; return; }
+    if (!w.dirty) return;
+    flushWriter(s);
+  }
+
+  // 写入循环：一次只有一个在途请求；只有主进程返回 ok 才推进修订号。
+  // 主进程对不上号（缓存缺失 / 冲突）时对齐到它给的修订号后整份重发一次。
+  async function flushWriter(s) {
+    const w = writerOf(s.id);
+    if (w.inflight) { w.dirty = true; return; }
+    if (s._dead || !state.cache.has(s.id)) return;
+    w.inflight = true;
+    w.status = 'busy';
+    clearTimeout(w.retryTimer);
+    updateSaveState();
+    let fullRetried = 0;
+    try {
+      while (true) {
+        if (s._dead || !state.cache.has(s.id)) { w.dirty = false; break; }
+        w.dirty = false;
+        const r = window.PRTSText.sessionText(s);
+        if (!r) { w.status = 'failed'; w.dirty = true; break; }
+        let res;
+        try {
+          if (w.rev && r.from > 0) {
+            res = await api.sessions.savePatch(s.id, w.rev, r.base, r.headLen, r.from, r.anchor, r.text.slice(0, r.headLen), r.text.slice(r.from));
+          } else {
+            res = await api.sessions.save(r.text, w.rev ? { baseRev: w.rev } : {});
+          }
+        } catch (e) {
+          res = { ok: false, error: String((e && e.message) || e) };
+        }
+        if (res === true) res = { ok: true };
+        if (res && res.ok === true) {
+          if (res.rev) w.rev = res.rev;
+          w.status = 'ok';
+          s._unsaved = false;
+          w.failNotifiedAt = 0;
+          if (!w.dirty) break;
+          continue;                                 // 在途期间又改了：继续写最新快照
+        }
+        if (res && (res.needFull || (res.conflict && res.rev)) && fullRetried < 3) {
+          // 缓存缺失或修订号过期：以主进程返回的修订号为准，丢掉本地序列化缓存整份重发最新快照。
+          // 全量保存也会遇到修订号冲突（本地缓存刚被淘汰、期间别处推进了修订号），同样对齐后重发。
+          fullRetried++;
+          if (res.conflict && res.rev) w.rev = res.rev;
+          window.PRTSText.forget(s.id);
+          continue;
+        }
+        // 失败：不推进修订号，保留脏快照等待重试
+        w.status = 'failed';
+        w.dirty = true;
+        window.PRTSText.forget(s.id);
+        if (!w.failNotifiedAt || Date.now() - w.failNotifiedAt > 20000) {
+          w.failNotifiedAt = Date.now();
+          toast('作战记录保存失败，请检查磁盘空间', 3200);
+        }
+        clearTimeout(w.retryTimer);
+        w.retryTimer = setTimeout(() => {
+          const cur = state.cache.get(s.id);
+          if (!cur || cur._dead || writers.get(s.id) !== w || !w.dirty) return;
+          if (saveTimers.has(s.id) || idleSaves.has(s.id)) return;
+          w.dirty = true;
+          kickWriter(cur);
+        }, 10000);
+        break;
+      }
+    } finally {
+      w.inflight = false;
+      updateSaveState();
+    }
   }
 
   // ---------------- 发送指令 ----------------
+  // 解析当前会话实际要走的链路：
+  //  - 会话自己选过 / 首次发送绑定过链路：必须仍然存在、端点没变、有 Key，否则报错，绝不悄悄换到别的链路；
+  //  - 从未指定过链路：允许使用主进程的有效默认值。
+  function sessionSelection(s) {
+    const provs = state.config.providers || [];
+    const sel = s && s.model && s.model.providerId ? s.model
+      : (s && s.route && s.route.providerId ? { providerId: s.route.providerId, model: s.route.model } : null);
+    if (sel && sel.providerId) {
+      const p = provs.find((x) => x.id === sel.providerId);
+      if (!p) {
+        return { ok: false, code: 'PROVIDER_MISSING', error: '这条作战选用的 API 链路已不存在（可能已被删除），请重新选择模型。', openModel: true };
+      }
+      if (s.route && s.route.endpoint && p.endpoint && s.route.endpoint !== p.endpoint) {
+        return { ok: false, code: 'ENDPOINT_CHANGED', error: '这条作战绑定的服务地址已变更，请重新选择模型后再发送。', openModel: true };
+      }
+      if (!p.hasKey && !api.isDemo) {
+        return { ok: false, code: 'NO_KEY', error: '所选链路「' + p.name + '」未填写 API Key，请在终端设置中填写。', openSettings: true };
+      }
+      const model = sel.model || (s.route && s.route.model) || '';
+      const endpoint = (s.route && s.route.endpoint) || p.endpoint || '';
+      return { ok: true, sel: { providerId: p.id, model, endpoint } };
+    }
+    const a = state.config.active;
+    if (a && a.providerId) {
+      const p = provs.find((x) => x.id === a.providerId);
+      if (!p) return { ok: false, code: 'PROVIDER_MISSING', error: '默认 API 链路已失效，请重新选择模型。', openModel: true };
+      if (!p.hasKey && !api.isDemo) return { ok: false, code: 'NO_KEY', error: '所选链路「' + p.name + '」未填写 API Key，请在终端设置中填写。', openSettings: true };
+      return { ok: true, sel: { providerId: p.id, model: a.model || '', endpoint: p.endpoint || '' } };
+    }
+    if (!state.config.hasKey && !api.isDemo) {
+      return { ok: false, code: 'NO_PROVIDER', error: '请先在终端设置中填写 API Key', openSettings: true };
+    }
+    return { ok: true, sel: null };
+  }
+
+  // 目录核验：返回 'ok' | 'missing' | 'unknown'
+  async function checkDir(p) {
+    if (!p) return 'missing';
+    if (!api.fs || !api.fs.dirsExist) return 'ok';
+    try {
+      const r = await api.fs.dirsExist([p]);
+      if (Array.isArray(r) && r[0] === false) return 'missing';
+    } catch { /* 核验失败不阻断发送 */ }
+    return 'ok';
+  }
+
   async function send(text) {
     const s = active();
-    if (!s || state.runBySession.has(s.id)) return;
+    if (!s || state.runBySession.has(s.id) || state.sending.has(s.id)) return;
     text = (text || '').trim();
     const files = state.pendingFiles.slice();
     if (!text && !files.length) return;
-    if (!state.config.hasKey && !api.isDemo) {
-      toast('请先在终端设置中填写 API Key');
-      openSettings();
+
+    // 链路预检：失效时不发任何请求，草稿、附件、会话选择原样保留
+    const pick = sessionSelection(s);
+    if (!pick.ok) {
+      toast(pick.error, 4200);
+      if (pick.openModel) openModelPop();
+      else if (pick.openSettings) openSettings();
       return;
     }
-    if (!s.cwd) {
-      const p = await api.fs.pickFolder(state.info && state.info.documents);
-      if (!p) { toast('需要先选择部署区域'); return; }
-      s.cwd = p;
-      renderHud();
-    }
-    rememberZone(s.cwd);
 
-    let prompt = text;
-    if (s.imported && !s.sdkSessionId) {
-      prompt = importedContext(s) + '\n\n【博士的新指令】\n' + prompt;
-    }
-    if (files.length) prompt += '\n\n【博士附加的文件】\n' + files.map((p) => '- ' + p).join('\n');
-
-    if (!s.title) s.title = (text || baseName(files[0])).replace(/\s+/g, ' ').slice(0, 40);
-    s.updatedAt = now();
-    $('input').value = '';
-    autosize();
-    state.pendingFiles = [];
-    drafts.delete(s.id);                            // 发出去的草稿要作废，不然切走再回来又冒出来
-    renderAttach();
-
-    appendItem(s, { kind: 'user', text, files, ts: now() });
-    const ai = { kind: 'ai', ts: now(), blocks: [], live: true };
-    appendItem(s, ai);
-    scrollBottom();
-
-    const runId = uid();
-    const run = { id: runId, sid: s.id, ai, byIndex: new Map(), tools: new Map(), started: now(), ctxSeen: 0 };
-    state.runs.set(runId, run);
-    state.runBySession.set(s.id, runId);
-    upsertListEntry(s);
-    renderHead();
-    renderHud();
-    setLink('busy');
-    fxBurst($('sendBtn'));
-    showBanner('start', s);
-    opsToday++;
-    persist(s, true);
-
-    // 启动失败时必须有收尾事件：以前 invoke 被拒绝就什么都不发生，
-    // 输入框已经清空、run 已登记，发送按钮和「作战进行中」状态再也回不来。
-    const failStart = (msg) => {
-      handleEvent({ runId, type: 'error', message: msg });
-      handleEvent({ runId, type: 'done', failed: true });
-    };
+    const sid = s.id;
+    const rawText = $('input').value;
+    const sig = rawText + '\u0000' + files.join('\u0001');
+    state.sending.add(sid);
     try {
-      const p = api.agent.start({
-        runId, uiSessionId: s.id, prompt, cwd: s.cwd,
-        resume: s.sdkSessionId || undefined,
-        permissionMode: s.permMode || state.config.permissionMode,
-        model: s.model || state.config.active || undefined,
-        effort: s.effort || state.config.effort || 'auto'
-      });
-      if (p && typeof p.then === 'function') {
-        p.then((r) => { if (r && r.ok === false) failStart(r.error || '内核启动失败'); })
-          .catch((e) => failStart(String((e && e.message) || e)));
+      // 缺部署区域：先选目录；目录不存在：只展示建议，不自动改写
+      if (!s.cwd) {
+        let p = '';
+        try { p = await api.fs.pickFolder(state.info && state.info.documents); } catch { p = ''; }
+        if (!p) { toast('需要先选择部署区域'); return; }
+        const alive = state.cache.get(sid);
+        if (!alive || alive._dead) return;                 // 已删除：丢弃
+        if (!alive.cwd) alive.cwd = p;
+        rememberZone(p);
+        if (state.activeId === sid) renderHud();
+        // 返回时复核：切走 / 输入或附件变了 / 已经开始运行 → 不发送
+        if (state.activeId !== sid) return;
+        if (state.runBySession.has(sid)) return;
+        if ($('input').value !== rawText || state.pendingFiles.join('\u0001') !== files.join('\u0001')) return;
+      } else {
+        const ok = await checkDir(s.cwd);
+        if (ok === 'missing') {
+          if (state.activeId !== sid) return;
+          if ($('input').value !== rawText || state.pendingFiles.join('\u0001') !== files.join('\u0001')) return;
+          let sug = [];
+          try { sug = await api.zones.suggest(s.cwd); } catch { sug = []; }
+          if (state.activeId !== sid) return;
+          const item = (Array.isArray(sug) ? sug : []).find((x) => x.from && x.from.toLowerCase() === String(s.cwd).toLowerCase());
+          if (item) queueZoneSuggestion(item);
+          else toast('部署区域不存在：' + s.cwd + '，请重新选择文件夹', 3600);
+          return;
+        }
+        if (state.activeId !== sid) return;
+        if ($('input').value !== rawText || state.pendingFiles.join('\u0001') !== files.join('\u0001')) return;
       }
-    } catch (e) {
-      failStart(String((e && e.message) || e));
+      if (state.runBySession.has(sid)) return;
+      const alive = state.cache.get(sid);
+      if (!alive || alive._dead) return;
+
+      rememberZone(s.cwd);
+
+      let prompt = text;
+      if (s.imported && !s.sdkSessionId) {
+        prompt = importedContext(s) + '\n\n【博士的新指令】\n' + prompt;
+      }
+      if (files.length) prompt += '\n\n【博士附加的文件】\n' + files.map((p) => '- ' + p).join('\n');
+
+      const prevTitle = s.title;
+      if (!s.title) s.title = (text || baseName(files[0])).replace(/\s+/g, ' ').slice(0, 40);
+      s.updatedAt = now();
+      $('input').value = '';
+      autosize();
+      state.pendingFiles = [];
+      drafts.delete(s.id);                            // 发出去的草稿要作废，不然切走再回来又冒出来
+      renderAttach();
+
+      const userItem = { kind: 'user', text, files, ts: now() };
+      appendItem(s, userItem);
+      const ai = { kind: 'ai', ts: now(), blocks: [], live: true };
+      appendItem(s, ai);
+      scrollBottom();
+
+      const runId = uid();
+      const run = { id: runId, sid: s.id, ai, byIndex: new Map(), tools: new Map(), started: now(), ctxSeen: 0 };
+      state.runs.set(runId, run);
+      state.runBySession.set(s.id, runId);
+      upsertListEntry(s);
+      renderHead();
+      renderHud();
+      setLink('busy');
+      fxBurst($('sendBtn'));
+      showBanner('start', s);
+      opsToday++;
+      persist(s, true);
+
+      // 路由被主进程拒绝（链路已删 / 端点已变 / 无 Key）：撤回本次占位消息，恢复输入与附件，提示重选
+      const rollbackStart = (code, error) => {
+        state.runs.delete(runId);
+        state.runBySession.delete(s.id);
+        ai.live = false;
+        for (const it of [userItem, ai]) {
+          const i = s.items.indexOf(it);
+          if (i >= 0) s.items.splice(i, 1);
+          const el = elOf.get(it);
+          if (el) el.remove();
+        }
+        feedCache.delete(s.id);
+        window.PRTSText.forget(s.id);
+        s.title = prevTitle || '';
+        s.updatedAt = now();
+        persist(s, true);
+        if (state.activeId === s.id) {
+          if (!$('input').value.trim() && !state.pendingFiles.length) {
+            $('input').value = rawText;
+            autosize();
+            state.pendingFiles = files.slice();
+            drafts.set(s.id, { text: rawText, files: files.slice() });
+            renderAttach();
+          }
+          renderAll();
+        }
+        setLink('err');
+        toast(error || '所选 API 链路不可用，请重新选择模型', 4200);
+        if (code === 'NO_KEY' || code === 'NO_PROVIDER') openSettings();
+        else openModelPop();
+      };
+
+      // 启动失败时必须有收尾事件：以前 invoke 被拒绝就什么都不发生，
+      // 输入框已经清空、run 已登记，发送按钮和「作战进行中」状态再也回不来。
+      const failStart = (msg) => {
+        handleEvent({ runId, type: 'error', message: msg });
+        handleEvent({ runId, type: 'done', failed: true });
+      };
+      const routeCodes = new Set(['PROVIDER_MISSING', 'ENDPOINT_CHANGED', 'NO_KEY', 'NO_PROVIDER', 'ROUTE']);
+      try {
+        const p = api.agent.start({
+          runId, uiSessionId: s.id, prompt, cwd: s.cwd,
+          resume: s.sdkSessionId || undefined,
+          permissionMode: s.permMode || state.config.permissionMode,
+          model: pick.sel ? { providerId: pick.sel.providerId, model: pick.sel.model || '', endpoint: pick.sel.endpoint || '' } : undefined,
+          effort: s.effort || state.config.effort || 'auto'
+        });
+        if (p && typeof p.then === 'function') {
+          p.then((r) => {
+            if (r && r.ok === true) {
+              // 首次发送成功后记录实际使用的服务标识、规范化端点和模型，避免以后随全局默认值漂移
+              const rt = r.route;
+              if (rt && rt.providerId) {
+                if (!s.model || !s.model.providerId) s.model = { providerId: rt.providerId, model: rt.model || '' };
+                if (!s.route) {
+                  s.route = { providerId: rt.providerId, endpoint: rt.endpoint || '', model: rt.model || (s.model && s.model.model) || '' };
+                  persist(s, true);
+                  if (state.activeId === s.id) renderModelBtn();
+                }
+              }
+              return;
+            }
+            if (r && r.ok === false) {
+              if (r.code && routeCodes.has(r.code)) rollbackStart(r.code, r.error);
+              else failStart(r.error || '内核启动失败');
+            }
+          }).catch((e) => failStart(String((e && e.message) || e)));
+        }
+      } catch (e) {
+        failStart(String((e && e.message) || e));
+      }
+    } finally {
+      state.sending.delete(sid);
     }
   }
 
@@ -1469,9 +1778,9 @@
     const run = state.runs.get(ev.runId);
     if (ev.type === 'stderr') { sysLog(ev.text); return; }
     if (ev.type === 'request') { enqueueRequest(ev, run); return; }
-    if (ev.type === 'request-cancel') { cancelRequest(ev.reqId); return; }
+    if (ev.type === 'request-cancel') { cancelRequest(ev.runId, ev.reqId); return; }
     if (!run) return;
-    if (ev.type === 'zone') { applyZonesHealed([{ from: ev.from, to: ev.to }]); return; }
+    if (ev.type === 'zone') return;                    // 旧版自动跟随事件：现在只经用户确认迁移
     const s = state.cache.get(run.sid);
     if (!s) return;
 
@@ -1506,7 +1815,7 @@
       if (ev.aborted) appendItem(s, { kind: 'sys', text: '作战已被博士中止' });
       state.runs.delete(run.id);
       state.runBySession.delete(s.id);
-      for (const r of state.reqQueue.filter((q) => q.runId === run.id)) cancelRequest(r.reqId);
+      for (const r of state.reqQueue.filter((q) => q.runId === run.id)) cancelRequest(r.runId, r.reqId);
       s.updatedAt = now();
       persist(s, true);
       upsertListEntry(s);
@@ -1711,31 +2020,80 @@
     }
   }
 
+  // ---------------- 弹层叠放 ----------------
+  // 每个弹层显示时重新编号 z-index，保证最后打开的压在最上面；Esc 只作用于最顶层可见弹层。
+  let layerTopZ = 50;
+  function bringLayer(el) {
+    if (!el) return;
+    const others = [...document.querySelectorAll('.layer:not([hidden])')].filter((x) => x !== el);
+    let z = 50;
+    for (const o of others) o.style.zIndex = String(++z);
+    layerTopZ = z + 1;
+    el.style.zIndex = String(layerTopZ);
+  }
+  function topLayer() {
+    const vis = [...document.querySelectorAll('.layer:not([hidden])')];
+    if (!vis.length) return null;
+    vis.sort((a, b) => (parseInt(b.style.zIndex, 10) || 50) - (parseInt(a.style.zIndex, 10) || 50));
+    return vis[0];
+  }
+
   // ---------------- 权限申请 / 提问 ----------------
   function enqueueRequest(ev, run) {
-    if (run) {
-      const b = run.tools.get && [...run.tools.values()].reverse().find((x) => x.name === ev.toolName && x.status === 'run');
-      if (b) { b.status = 'wait'; const s = state.cache.get(run.sid); if (s) { markDirty(s, run.ai); refreshUnits(s); } }
+    if (!run) {
+      // 作战已经结束才到的迟到事件：直接拒绝，不弹层，也不占队列
+      try { Promise.resolve(api.agent.reply(ev.runId, ev.reqId, { decision: 'deny' })).catch(() => {}); } catch { /* ignore */ }
+      return;
     }
+    if (state.reqQueue.some((r) => r.runId === ev.runId && r.reqId === ev.reqId)) return;
+    const b = run.tools.get && [...run.tools.values()].reverse().find((x) => x.name === ev.toolName && x.status === 'run');
+    if (b) { b.status = 'wait'; const s = state.cache.get(run.sid); if (s) { markDirty(s, run.ai); refreshUnits(s); } }
     state.reqQueue.push(ev);
     if (state.reqQueue.length === 1) showRequest();
   }
-  function cancelRequest(reqId) {
-    const i = state.reqQueue.findIndex((r) => r.reqId === reqId);
+  function cancelRequest(runId, reqId) {
+    const i = state.reqQueue.findIndex((r) => r.runId === runId && r.reqId === reqId);
     if (i < 0) return;
     state.reqQueue.splice(i, 1);
-    if (i === 0) { $('reqLayer').hidden = true; if (state.reqQueue.length) showRequest(); }
+    if (i === 0) { $('reqLayer').hidden = true; if (state.reqQueue.length) setTimeout(showRequest, 120); }
   }
-  function answer(req, result) {
-    api.agent.reply(req.runId, req.reqId, result);
+  function dropRequest(req) {
+    req._done = true;
+    const i = state.reqQueue.indexOf(req);
+    if (i >= 0) state.reqQueue.splice(i, 1);
+    $('reqLayer').hidden = true;
+    if (state.reqQueue.length) setTimeout(showRequest, 120);
+  }
+  async function answer(req, result) {
+    if (!req || req._done || req._submitting) return false;
+    if (state.reqQueue[0] !== req) return false;
+    req._submitting = true;
+    const btns = $('reqBtns');
+    btns.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+    let ok;
+    try {
+      ok = await api.agent.reply(req.runId, req.reqId, result);
+    } catch {
+      // 回复通道失败：复位按钮允许重试，不把请求从队列里丢掉
+      req._submitting = false;
+      btns.querySelectorAll('button').forEach((b) => { b.disabled = false; });
+      toast('回复提交失败，请重试', 2600);
+      return false;
+    }
+    req._submitting = false;
+    if (ok === false) {
+      // 运行已结束 / 请求已失效：主进程不会再等这个回复，直接清掉
+      dropRequest(req);
+      return false;
+    }
+    req._done = true;
     const run = state.runs.get(req.runId);
     if (run) {
       const b = [...run.tools.values()].reverse().find((x) => x.name === req.toolName && x.status === 'wait');
       if (b) { b.status = 'run'; const s = state.cache.get(run.sid); if (s) { markDirty(s, run.ai); refreshUnits(s); } }
     }
-    state.reqQueue.shift();
-    $('reqLayer').hidden = true;
-    if (state.reqQueue.length) setTimeout(showRequest, 120);
+    dropRequest(req);
+    return true;
   }
 
   function showRequest() {
@@ -1759,6 +2117,7 @@
     mk('btn-deny', '驳回', () => answer(req, { decision: 'deny' }));
     if (!plan) mk('btn-ghost', '本次作战始终批准 ' + esc(m.label), () => answer(req, { decision: 'always' }));
     const ok = mk('btn-exec sm', '<span><b>批准</b><small>Approve</small></span>', () => answer(req, { decision: 'allow' }));
+    bringLayer($('reqLayer'));
     $('reqLayer').hidden = false;
     setTimeout(() => ok.focus(), 30);
   }
@@ -1802,6 +2161,7 @@
       answer(req, { decision: 'allow', answers });
     };
     btns.append(deny, ok);
+    bringLayer($('reqLayer'));
     $('reqLayer').hidden = false;
   }
 
@@ -1832,6 +2192,7 @@
     closeProvEditor();
     renderProviders();
     renderMemory();
+    bringLayer($('setLayer'));
     $('setLayer').hidden = false;
     if (!c.providers.length) openProvEditor(null);
   }
@@ -1858,12 +2219,13 @@
     renderModelBtn();
   }
 
-  // 发现新版本：借权限申请那套弹窗问一句。只打开 Release 页面，不自动下载、不自动安装。
+  // 发现新版本：独立的提示层，不再占用权限申请那套弹窗（否则「稍后」会把审批队列一起藏掉）。
+  // 只打开 Release 页面，不自动下载、不自动安装。
   function promptUpdate(info) {
     if (!info || !info.hasUpdate) return;
-    $('reqTitle').textContent = '发现新版本 v' + info.latest;
-    $('reqSub').textContent = 'Update available';
-    const body = $('reqBody');
+    $('updNoteTitle').textContent = '发现新版本 v' + info.latest;
+    $('updNoteSub').textContent = 'Update available';
+    const body = $('updNoteBody');
     body.innerHTML = '';
     const lead = document.createElement('p');
     lead.className = 'why';
@@ -1881,22 +2243,24 @@
       }
       body.appendChild(ul);
     }
-    const btns = $('reqBtns');
+    const btns = $('updNoteBtns');
     btns.innerHTML = '';
     const later = document.createElement('button');
     later.className = 'btn-deny';
     later.textContent = '稍后';
-    later.onclick = () => { $('reqLayer').hidden = true; };
+    later.onclick = () => { $('updNoteLayer').hidden = true; };
     const go = document.createElement('button');
     go.className = 'btn-exec sm';
     go.innerHTML = '<span><b>前往下载</b><small>Open</small></span>';
     go.onclick = async () => {
-      $('reqLayer').hidden = true;
-      const r = await api.update.open(info.url);
+      $('updNoteLayer').hidden = true;
+      let r = null;
+      try { r = await api.update.open(info.url); } catch (e) { r = { ok: false, error: String((e && e.message) || e) }; }
       if (!r || !r.ok) toast('打不开浏览器，请手动访问 ' + info.url, 6000);
     };
     btns.append(later, go);
-    $('reqLayer').hidden = false;
+    bringLayer($('updNoteLayer'));
+    $('updNoteLayer').hidden = false;
     setTimeout(() => go.focus(), 30);
   }
 
@@ -1970,12 +2334,20 @@
   }
   async function scanProvider(id, card) {
     if (card) card.classList.add('scanning');
-    const r = await api.providers.detect(id);
-    state.config = r.config || state.config;
-    renderProviders(); renderModelBtn();
-    if (r.ok) { toast('侦测完成：' + (r.vendor || '') + '，' + r.models.length + ' 个可用模型'); setLink('ok'); }
-    else toast('侦测失败：' + (r.error || ''), 3200);
-    return r;
+    try {
+      const r = await api.providers.detect(id);
+      if (r && r.config) state.config = r.config;
+      renderProviders(); renderModelBtn();
+      if (r && r.ok) { toast('侦测完成：' + (r.vendor || '') + '，' + ((r.models || []).length) + ' 个可用模型'); setLink('ok'); }
+      else if (r && r.stale) toast(r.error || '链路配置已修改，本次侦测结果已丢弃', 3200);
+      else toast('侦测失败：' + ((r && r.error) || ''), 3200);
+      return r || { ok: false, error: '主进程无响应' };
+    } catch (e) {
+      toast('侦测失败：' + String((e && e.message) || e), 3200);
+      return { ok: false, error: String((e && e.message) || e) };
+    } finally {
+      if (card && card.isConnected) card.classList.remove('scanning');
+    }
   }
   function openProvEditor(p) {
     editingId = p ? p.id : null;
@@ -1993,20 +2365,50 @@
   function closeProvEditor() { $('provEdit').hidden = true; $('provAdd').hidden = false; editingId = null; }
   async function saveProvEditor() {
     const d = { id: editingId || undefined, name: $('peName').value, baseUrl: $('peBase').value, authMode: $('peAuth').value, apiKey: $('peKey').value };
-    if (!editingId && !d.apiKey.trim()) { $('peOut').className = 'test-out err'; $('peOut').textContent = '请填写 API Key'; return; }
-    $('peOut').className = 'test-out';
-    $('peOut').textContent = '正在保存并侦测服务方与模型……';
-    const r = await api.providers.save(d);
-    state.config = r.config;
-    const res = await api.providers.detect(r.id);
-    state.config = res.config || state.config;
-    if (res.ok) {
+    const out = $('peOut');
+    if (!editingId && !d.apiKey.trim()) { out.className = 'test-out err'; out.textContent = '请填写 API Key'; return; }
+    out.className = 'test-out';
+    out.textContent = '正在保存并侦测服务方与模型……';
+    let r;
+    try { r = await api.providers.save(d); }
+    catch (e) { out.className = 'test-out err'; out.textContent = '保存失败：' + String((e && e.message) || e); return; }
+    if (!r) { out.className = 'test-out err'; out.textContent = '保存失败：主进程无响应'; return; }
+    if (r.needsConfirm) {
+      const ok = confirm('服务地址已变更，且未填写新的 API Key。\n继续将清空旧密钥并需要重新授权，原有模型列表也会清空。\n确定继续？');
+      if (!ok) {
+        if (r.config) state.config = r.config;
+        out.className = 'test-out err';
+        out.textContent = '已取消：链路配置未修改。';
+        renderProviders(); renderModelBtn();
+        return;
+      }
+      d.confirmRebind = true;
+      out.className = 'test-out';
+      out.textContent = '正在重新授权并侦测服务方与模型……';
+      try { r = await api.providers.save(d); }
+      catch (e) { out.className = 'test-out err'; out.textContent = '保存失败：' + String((e && e.message) || e); return; }
+      if (!r) { out.className = 'test-out err'; out.textContent = '保存失败：主进程无响应'; return; }
+    }
+    if (r.error) {
+      if (r.config) state.config = r.config;
+      out.className = 'test-out err';
+      out.textContent = '保存失败：' + r.error;
+      renderProviders(); renderModelBtn();
+      return;
+    }
+    if (r.config) state.config = r.config;
+    if (!r.id) { out.className = 'test-out err'; out.textContent = '保存失败：未返回链路 ID'; return; }
+    let res;
+    try { res = await api.providers.detect(r.id); }
+    catch (e) { res = { ok: false, error: String((e && e.message) || e) }; }
+    if (res && res.config) state.config = res.config;
+    if (res && res.ok) {
       closeProvEditor();
-      toast('链路已接入：' + (res.vendor || '') + '，' + res.models.length + ' 个可用模型', 2600);
+      toast('链路已接入：' + (res.vendor || '') + '，' + ((res.models || []).length) + ' 个可用模型', 2600);
       setLink('ok');
     } else {
-      $('peOut').className = 'test-out err';
-      $('peOut').textContent = '已保存，但侦测失败：' + (res.error || '') + '\n仍可在卡片里手动添加模型 ID。';
+      out.className = 'test-out err';
+      out.textContent = '已保存，但' + (res && res.stale ? (res.error || '侦测结果已过期') : '侦测失败：' + ((res && res.error) || '')) + '\n仍可在卡片里手动添加模型 ID。';
       editingId = r.id;
     }
     renderProviders(); renderModelBtn();
@@ -2015,12 +2417,15 @@
   // ---------------- 模型选择器 ----------------
   function currentSel() {
     const s = active();
-    const sel = (s && s.model) || state.config.active;
-    if (!sel) return null;
+    let sel = null;
+    if (s && s.model && s.model.providerId) sel = { providerId: s.model.providerId, model: s.model.model || (s.route && s.route.model) || '' };
+    else if (s && s.route && s.route.providerId) sel = { providerId: s.route.providerId, model: s.route.model || '' };
+    else sel = state.config.active;
+    if (!sel || !sel.providerId) return null;
     const p = (state.config.providers || []).find((x) => x.id === sel.providerId);
-    if (!p) return null;
+    if (!p) return { p: { id: sel.providerId, name: '链路已失效', missing: true }, m: null, id: sel.model || '', missing: true };
     const m = (p.models || []).find((x) => x.id === sel.model);
-    return { p, m, id: sel.model };
+    return { p, m, id: sel.model || '', missing: false };
   }
   function renderModelBtn() {
     const cur = currentSel();
@@ -2029,6 +2434,10 @@
       name.textContent = state.config.providers && state.config.providers.length ? '选择模型' : '添加 API';
       prov.textContent = 'Model';
       dot.style.setProperty('--c', '#77766f');
+    } else if (cur.missing) {
+      name.textContent = '链路已失效';
+      prov.textContent = '请重新选择';
+      dot.style.setProperty('--c', '#c25b4e');
     } else {
       name.textContent = cur.id ? (cur.m ? cur.m.display : MDL.pretty(cur.id)) : '默认模型';
       prov.textContent = cur.p.name;
@@ -2204,6 +2613,7 @@
       saveDraft();
       ++openSeq;
       s = newSession();
+      s._unsaved = true;
       s.cwd = p;
       state.cache.set(s.id, s);
       state.list.unshift({ id: s.id, code: s.code, title: s.title, cwd: s.cwd, createdAt: s.createdAt, updatedAt: s.updatedAt, imported: false });
@@ -2224,6 +2634,127 @@
     closeZonePop();
     const p = await api.fs.pickFolder((s && s.cwd) || state.config.defaultCwd || (state.info && state.info.documents));
     if (p) setZone(p);
+  }
+
+  // ---------------- 部署区域建议（P0-2） ----------------
+  // 名称 / 时间 / 附件线索只用来排序候选；是否迁移由博士确认，取消则原文件一字不动。
+  const ZONE_STATUS = {
+    missing: '原路径不存在（文件夹可能被改名、移动，或所在磁盘未挂载）',
+    file: '原路径现在是一个普通文件，不是文件夹',
+    permission: '没有权限访问原路径',
+    offline: '原路径所在位置暂时不可用（磁盘未挂载或离线）'
+  };
+  const zoneQueue = [];
+  let zoneCursor = null;
+  function queueZoneSuggestion(item) {
+    if (!item || !item.from) return;
+    if (zoneCursor && zoneCursor.from === item.from) return;
+    if (zoneQueue.some((x) => x.from === item.from)) return;
+    zoneQueue.push(item);
+    if (!zoneCursor) showNextZoneSuggestion();
+  }
+  function showNextZoneSuggestion() {
+    if (zoneCursor) return;
+    if (!zoneQueue.length) return;
+    if (document.getElementById('boot') || document.body.classList.contains('booting')) return;
+    showZoneDialog(zoneQueue.shift());
+  }
+  function closeZoneDialog() {
+    const layer = $('zoneLayer');
+    if (layer) layer.hidden = true;
+    zoneCursor = null;
+    if (zoneQueue.length) setTimeout(showNextZoneSuggestion, 150);
+  }
+  function showZoneDialog(item) {
+    const layer = $('zoneLayer');
+    if (!layer || !item) return;
+    zoneCursor = item;
+    $('zoneTitle').textContent = '部署区域需要确认';
+    $('zoneSub').textContent = 'Working folder check';
+    const body = $('zoneBody');
+    body.innerHTML = '';
+    const p = document.createElement('p');
+    p.className = 'why';
+    p.textContent = (ZONE_STATUS[item.status] || ZONE_STATUS.missing) + '。PRTS 不会自动改写任何记录，请核对新的文件夹后再选择，或暂不处理。';
+    body.appendChild(p);
+    const orig = document.createElement('div');
+    orig.className = 'tool-line';
+    orig.innerHTML = '<span class="t-tag">原路径</span><b></b>';
+    orig.querySelector('b').textContent = item.from;
+    body.appendChild(orig);
+    const sess = Array.isArray(item.sessions) ? item.sessions : [];
+    if (sess.length) {
+      const names = sess.slice(0, 4).map((x) => {
+        const row = state.list.find((r) => r.id === x.id);
+        return row && row.code ? 'OP ' + row.code : (x.title || x.id);
+      });
+      const info = document.createElement('p');
+      info.className = 'why';
+      info.textContent = '受影响记录：' + sess.length + ' 条（' + names.join('、') + (sess.length > 4 ? ' 等' : '') + '）';
+      body.appendChild(info);
+    }
+    const cands = Array.isArray(item.candidates) ? item.candidates : [];
+    if (cands.length) {
+      const h = document.createElement('p');
+      h.className = 'why';
+      h.textContent = '以下只是按名称 / 附件线索排序的候选，并非自动认定：';
+      body.appendChild(h);
+      for (const c of cands) {
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'btn-ghost sm zone-cand';
+        row.style.display = 'block';
+        row.style.width = '100%';
+        row.style.margin = '4px 0';
+        row.style.textAlign = 'left';
+        row.innerHTML = '<b></b><small style="display:block;opacity:.75"></small>';
+        row.querySelector('b').textContent = c.path;
+        row.querySelector('small').textContent = '依据：' + ((c.basis && c.basis.length) ? c.basis.join('；') : '名称相近') + '（评分 ' + (c.score != null ? Number(c.score).toFixed(2) : '?') + '）';
+        row.onclick = () => confirmZoneMove(item, c.path);
+        body.appendChild(row);
+      }
+    } else {
+      const none = document.createElement('p');
+      none.className = 'why';
+      none.textContent = '没有可自动推荐的候选文件夹，可以手动选择其他文件夹。';
+      body.appendChild(none);
+    }
+    const btns = $('zoneBtns');
+    btns.innerHTML = '';
+    const skip = document.createElement('button');
+    skip.className = 'btn-deny';
+    skip.textContent = '暂不处理';
+    skip.onclick = () => closeZoneDialog();
+    const pickBtn = document.createElement('button');
+    pickBtn.className = 'btn-ghost';
+    pickBtn.textContent = '选择其他文件夹…';
+    pickBtn.onclick = async () => {
+      if (!item.token) { toast('该建议已过期，请重新选择部署区域', 3000); closeZoneDialog(); return; }
+      let p2 = '';
+      try { p2 = await api.fs.pickFolder(item.from || state.config.defaultCwd || ''); } catch { p2 = ''; }
+      if (p2) confirmZoneMove(item, p2);
+    };
+    btns.append(skip, pickBtn);
+    bringLayer(layer);
+    layer.hidden = false;
+  }
+  async function confirmZoneMove(item, to) {
+    if (!item || !to) return;
+    if (!item.token) { toast('该建议已过期，请重新选择部署区域', 3000); closeZoneDialog(); return; }
+    const btns = $('zoneBtns');
+    btns.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+    let r;
+    try { r = await api.zones.confirm({ token: item.token, to, sessionIds: (item.sessions || []).map((x) => x.id) }); }
+    catch (e) { r = { ok: false, error: String((e && e.message) || e), applied: [], skipped: [] }; }
+    if (r && r.ok) {
+      closeZoneDialog();
+      if (r.applied && r.applied.length) applyZonesHealed({ applied: r.applied, defaultCwd: r.defaultCwd });
+      if (r.skipped && r.skipped.length) toast('已迁移 ' + r.applied.length + ' 条，跳过 ' + r.skipped.length + ' 条（期间记录有变动）', 4200);
+    } else {
+      btns.querySelectorAll('button').forEach((b) => { b.disabled = false; });
+      toast((r && r.error) || '迁移失败', 3600);
+      if (r && r.error && /过期/.test(r.error)) closeZoneDialog();
+    }
   }
 
   function openModelPop() {
@@ -2301,7 +2832,7 @@
   async function pickModel(providerId, model) {
     const sel = { providerId, model };
     const s = active();
-    if (s) { s.model = sel; persist(s); }
+    if (s) { s.model = sel; delete s.route; persist(s, true); }
     state.config = await api.config.set({ active: sel });
     closeModelPop();
     renderModelBtn();
@@ -2332,11 +2863,25 @@
       box.appendChild(c);
     });
   }
-  function addFiles(paths, quiet) {
+  function addFiles(paths, quiet) { return addFilesTo(state.activeId, paths, quiet); }
+  // 按会话归属添加附件：异步选择 / 拖放 / 粘贴返回时，会话可能已经切走或被删。
+  //  - 会话已删除：丢弃；
+  //  - 仍是当前会话：写入输入区的待发送列表；
+  //  - 已切到别的会话：只写回原会话的草稿，不污染当前输入区。
+  function addFilesTo(sid, paths, quiet) {
+    if (!sid || !paths || !paths.length) return 0;
+    if (sid === state.activeId && state.cache.has(sid)) {
+      let n = 0;
+      for (const p of paths) if (p && !state.pendingFiles.includes(p)) { state.pendingFiles.push(p); n++; }
+      renderAttach();
+      if (n && !quiet) toast('已附加 ' + n + ' 个' + (paths.every(isImage) ? '图片' : '文件'));
+      return n;
+    }
+    if (!sessionKnown(sid)) return 0;
+    const d = drafts.get(sid) || { text: '', files: [] };
     let n = 0;
-    for (const p of paths) if (p && !state.pendingFiles.includes(p)) { state.pendingFiles.push(p); n++; }
-    renderAttach();
-    if (n && !quiet) toast('已附加 ' + n + ' 个' + (paths.every(isImage) ? '图片' : '文件'));
+    for (const p of paths) if (p && !d.files.includes(p)) { d.files.push(p); n++; }
+    if (d.text || d.files.length) drafts.set(sid, d); else drafts.delete(sid);
     return n;
   }
   const IMG_RE = /\.(png|jpe?g|gif|webp|bmp|svg|ico|heic|avif)$/i;
@@ -3058,6 +3603,7 @@
       document.body.classList.add('entering');
       setTimeout(() => document.body.classList.remove('entering'), 1800);
       if (pendingHealMsg) { const m = pendingHealMsg; pendingHealMsg = null; setTimeout(() => toast(m, 5200), 700); }
+      if (zoneQueue.length) setTimeout(showNextZoneSuggestion, 900);
     }, CUT);
     setTimeout(() => fx.remove(), Math.max(INTRO, CUT) + 80);
   }
@@ -3132,6 +3678,9 @@
     // 必须在 sessions.list() 之前注册：自愈是在那次读取里做的，
     // 事件会比 list 的返回稍晚到，但注册得赶在发送之前。
     if (api.zones && api.zones.onHealed) api.zones.onHealed(applyZonesHealed);
+    if (api.zones && api.zones.onSuggested) api.zones.onSuggested((list) => {
+      if (Array.isArray(list)) list.forEach(queueZoneSuggestion);
+    });
     state.config = await api.config.get();
     state.info = await api.app.info();
     if (state.info && state.info.elevated) {
@@ -3327,14 +3876,20 @@
       }
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
         e.preventDefault();
-        if (!state.runBySession.has(state.activeId)) send($('input').value);
+        if (!state.runBySession.has(state.activeId) && !state.sending.has(state.activeId)) send($('input').value);
       }
     });
     $('stopBtn').onclick = () => {
       const runId = state.runBySession.get(state.activeId);
       if (runId) api.agent.stop(runId);
     };
-    $('attachBtn').onclick = async () => addFiles(await api.fs.pickFiles(active() && active().cwd));
+    $('attachBtn').onclick = async () => {
+      const sid = state.activeId;
+      const s = active();
+      let paths = [];
+      try { paths = await api.fs.pickFiles(s && s.cwd); } catch { paths = []; }
+      if (paths && paths.length) addFilesTo(sid, paths);
+    };
     $('permMode').onchange = (e) => {
       const s = active();
       if (s) s.permMode = e.target.value;
@@ -3390,10 +3945,11 @@
       if (!hasFiles(e)) return;
       e.preventDefault();
       dragOff();
+      const sid = state.activeId;
       const files = await filesToPaths([...e.dataTransfer.files]);
-      if (files.length) addFiles(files);
-      else toast('没有读到文件。文件夹不能直接拖入，请拖入里面的文件', 2600);
-      $('input').focus();
+      if (files.length) addFilesTo(sid, files);
+      else if (sid === state.activeId) toast('没有读到文件。文件夹不能直接拖入，请拖入里面的文件', 2600);
+      if (sid === state.activeId) $('input').focus();
     });
     window.addEventListener('blur', dragOff);
     // Ctrl+V 粘贴截图 / 复制的文件
@@ -3401,8 +3957,9 @@
       const files = [...((e.clipboardData && e.clipboardData.files) || [])];
       if (!files.length) return;
       e.preventDefault();
+      const sid = state.activeId;
       const paths = await filesToPaths(files);
-      if (paths.length) addFiles(paths);
+      if (paths.length) addFilesTo(sid, paths);
     });
     // 作战记录菜单
     $('opMenu').addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (b && !b.disabled) opMenuAct(b.dataset.act, b); });
@@ -3456,16 +4013,23 @@
 
     // 快捷键
     document.addEventListener('keydown', (e) => {
-      const setOpen = !$('setLayer').hidden;
-      const reqOpen = !$('reqLayer').hidden;
-      if (reqOpen && state.reqQueue[0] && state.reqQueue[0].kind === 'permission') {
-        if (e.key === 'Escape') { e.preventDefault(); answer(state.reqQueue[0], { decision: 'deny' }); }
-        return;
+      // Esc 只作用于当前最顶层的可见弹层，不穿透到下层
+      if (e.key === 'Escape') {
+        const top = topLayer();
+        if (top) {
+          if (top.id === 'reqLayer') {
+            const req = state.reqQueue[0];
+            if (req && req.kind === 'permission') { e.preventDefault(); answer(req, { decision: 'deny' }); }
+            return;                         // 提问层不响应 Esc，也不影响下层
+          }
+          e.preventDefault();
+          top.hidden = true;
+          return;
+        }
       }
-      if (e.key === 'Escape' && setOpen) { $('setLayer').hidden = true; return; }
       // 弹层开着的时候，快捷键不能作用到被盖住的主界面（否则新建 / 搜索 / 选模型
       // 全都发生在博士看不见的地方）
-      if (setOpen || reqOpen) return;
+      if (topLayer()) return;
       if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); toggleFps(); return; }
       if (e.ctrlKey && e.key === ',') { e.preventDefault(); openSettings(); return; }
       // 选模型 / 选部署区域是纯开关，不涉及输入，光标在输入框里也要能用 ——

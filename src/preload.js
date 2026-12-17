@@ -23,7 +23,10 @@ contextBridge.exposeInMainWorld('prts', {
     onToast: (cb) => ipcRenderer.on('toast', (_e, t) => cb(t))
   },
   zones: {
-    onHealed: (cb) => ipcRenderer.on('zones:healed', (_e, list) => cb(list))
+    onHealed: (cb) => ipcRenderer.on('zones:healed', (_e, payload) => cb(payload)),
+    onSuggested: (cb) => ipcRenderer.on('zones:suggested', (_e, list) => cb(list)),
+    suggest: (cwd) => inv('zones:suggest', cwd),
+    confirm: (opts) => inv('zones:confirm', opts)
   },
   config: {
     get: () => inv('config:get'),
@@ -59,8 +62,8 @@ contextBridge.exposeInMainWorld('prts', {
   sessions: {
     list: () => inv('sessions:list'),
     load: (id) => inv('sessions:load', id),
-    save: (s) => inv('sessions:save', s),
-    savePatch: (id, base, headLen, from, anchor, prefix, tail) => inv('sessions:savePatch', { id, base, headLen, from, anchor, prefix, tail }),
+    save: (s, opts) => inv('sessions:save', s, opts || {}),
+    savePatch: (id, rev, base, headLen, from, anchor, prefix, tail) => inv('sessions:savePatch', { id, rev, base, headLen, from, anchor, prefix, tail }),
     remove: (id) => inv('sessions:delete', id)
   },
   agent: {

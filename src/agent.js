@@ -41,9 +41,11 @@ function thinkingOptions(model, effort, legacyBudget) {
 
 const runs = new Map();          // runId -> { ac, pending: Map<reqId, resolve> }
 const sessionAllow = new Map();  // uiSessionId -> Set<toolName>（“本次作战始终批准”）
+const sessionCwd = new Map();    // uiSessionId -> 上次运行时的工作目录（校验授权归属）
 let reqSeq = 0;
 
 const { normalizeBaseUrl } = require('./detect');
+const zoneheal = require('./zoneheal');
 
 function buildEnv(cfg, prov) {
   const env = { ...process.env };
@@ -168,23 +170,48 @@ async function start(send, p, sel) {
   if (runs.has(runId)) { try { runs.get(runId).ac.abort(); } catch { /* ignore */ } }
   runs.set(runId, run);
 
-  if (!sessionAllow.has(p.uiSessionId)) sessionAllow.set(p.uiSessionId, new Set());
-  const allowSet = sessionAllow.get(p.uiSessionId);
+  const uiSid = p.uiSessionId || '';
+  if (uiSid && !sessionAllow.has(uiSid)) sessionAllow.set(uiSid, new Set());
+  let allowSet = uiSid ? sessionAllow.get(uiSid) : new Set();
   const permissionMode = p.permissionMode || cfg.permissionMode || 'default';
 
   try {
     if (!prov || !prov.apiKey) throw new Error('未配置 API Key。请在「终端设置 / CONFIG」中添加 API 链路。');
-    // 目录可能在两次作战之间被改名 / 搬走。先试着自己找回来（名字像、内容对得上），
-    // 找到了就接着用，找不到才报错 —— 博士不该为了改个文件夹名重选一遍部署区域。
-    let cwd = p.cwd;
-    if (!cwd || !fs.existsSync(cwd)) {
-      let fixed = null;
-      try { fixed = cwd ? require('./zoneheal').healZone(cwd, {}) : null; } catch { /* ignore */ }
-      if (!fixed) throw new Error('部署区域（工作目录）不存在：' + (cwd || '未选择') + '。它可能被删除或改名了——点输入框左下角的「部署区域」（Ctrl+O）重新指一下。');
-      send({ runId, type: 'stderr', text: '[PRTS] 部署区域已改名为：' + fixed.path + String.fromCharCode(10) });
-      // 告诉界面一声，把内存里的这条记录也改掉；否则下次整份保存会把旧路径写回去。
-      send({ runId, type: 'zone', from: cwd, to: fixed.path });
-      cwd = fixed.path;
+    // 部署区域不存在时绝不自动改写记录：只报明确错误并提示候选（真正的迁移由界面确认后走 store 队列）。
+    const cwd = p.cwd;
+    if (!cwd) throw new Error('未选择部署区域（工作目录）。点输入框左下角的「部署区域」（Ctrl+O）选择文件夹。');
+    const zoneStatus = zoneheal.classifyPath(cwd);
+    if (zoneStatus !== 'ok') {
+      const head = zoneStatus === 'file' ? '部署区域指向的是一个文件，不是文件夹：'
+        : zoneStatus === 'permission' ? '没有权限访问部署区域：'
+        : zoneStatus === 'offline' ? '部署区域所在的磁盘或网络位置暂时不可用：'
+        : '部署区域（工作目录）不存在：';
+      let extra = '';
+      if (zoneStatus === 'missing') {
+        try {
+          const sg = zoneheal.suggest(cwd, {});
+          if (sg.candidates && sg.candidates.length) {
+            extra = ' 候选目录：' + sg.candidates.slice(0, 3).map((c) => c.path).join('；') + '。请在界面确认候选目录或重新选择。';
+          }
+        } catch { /* ignore */ }
+      }
+      throw new Error(head + cwd + '。' + extra + (zoneStatus === 'missing' || zoneStatus === 'file' ? '点输入框左下角的「部署区域」（Ctrl+O）重新指一下。' : ''));
+    }
+    // 切换到不同项目：撤销该会话之前按工具名保存的「始终批准」，避免旧授权带到新项目。
+    let resume = p.resume;
+    if (uiSid) {
+      const prevCwd = sessionCwd.get(uiSid);
+      if (prevCwd && prevCwd.toLowerCase() !== cwd.toLowerCase()) {
+        sessionAllow.delete(uiSid);
+        allowSet = new Set();
+        sessionAllow.set(uiSid, allowSet);
+        if (resume) {
+          // 无法确认内核会话可跨目录安全续接：保留原历史，开启新的内核会话。
+          resume = undefined;
+          send({ runId, type: 'stderr', text: '[PRTS] 部署区域已更换，将开启新的内核会话（历史记录保留）\n' });
+        }
+      }
+      sessionCwd.set(uiSid, cwd);
     }
 
     const { query } = await loadSdk();
@@ -234,7 +261,7 @@ async function start(send, p, sel) {
     };
     if (sel.model) options.model = sel.model;
     send({ runId, type: 'stderr', text: '[PRTS] 链路：' + (prov.name || '') + '  模型：' + (sel.model || '默认') + '\n' });
-    if (p.resume) options.resume = p.resume;
+    if (resume) options.resume = resume;
     const th = thinkingOptions(sel.model, p.effort || cfg.effort, cfg.maxThinkingTokens);
     Object.assign(options, th);
     send({ runId, type: 'stderr', text: '[PRTS] 推理：' + (th.effort ? '自适应 / ' + th.effort : th.thinking ? (th.thinking.type === 'enabled' ? '预算 ' + th.thinking.budgetTokens + ' tokens' : th.thinking.type) : '默认') + '\n' });
@@ -278,7 +305,7 @@ function reply(runId, reqId, result) {
   return true;
 }
 
-function forgetSession(uiSessionId) { sessionAllow.delete(uiSessionId); }
+function forgetSession(uiSessionId) { sessionAllow.delete(uiSessionId); sessionCwd.delete(uiSessionId); }
 
 // 界面被重载（Ctrl+Shift+R）时渲染层会忘掉所有 runId，
 // 主进程里的旧 run 却还连着内核和同一个会话文件。这里在重载前统一收掉。

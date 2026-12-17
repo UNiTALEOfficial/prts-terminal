@@ -190,4 +190,58 @@ function healZone(oldPath, hints) {
   return pickBest(nestedCandidates(oldPath), oldPath, hints, { nested: true });
 }
 
-module.exports = { healZone, nameSim, lcsLen, candidates, nestedCandidates, fileHints };
+// 区分目录状态：ok / file / permission / offline / missing。
+// 盘符根不存在（例如移动硬盘没插）算 offline，不能当成普通的不存在去猜相邻目录。
+function classifyPath(p) {
+  if (!p || typeof p !== 'string') return 'missing';
+  let st;
+  try {
+    st = fs.statSync(p);
+  } catch (e) {
+    const code = e && e.code;
+    if (code === 'EACCES' || code === 'EPERM') return 'permission';
+    const m = /^([A-Za-z]):/.exec(p);
+    if (process.platform === 'win32' && m) {
+      try { fs.statSync(m[1] + ':\\'); } catch { return 'offline'; }
+    }
+    if (code === 'ENOTFOUND' || code === 'EHOSTUNREACH' || code === 'ENODEV' || code === 'EIO') return 'offline';
+    return 'missing';
+  }
+  return st && st.isDirectory() ? 'ok' : 'file';
+}
+
+// 只给建议、绝不改盘：返回 { status, candidates:[{ path, score, how, basis }] }。
+// 只有 missing 才枚举候选；permission / offline / file 都只报告状态。
+function suggest(oldPath, hints) {
+  hints = hints || {};
+  const status = classifyPath(oldPath);
+  if (status !== 'missing' || !oldPath) return { status, candidates: [] };
+  const scored = [];
+  const seen = new Set();
+  const add = (c, nested) => {
+    if (!c || !c.path || seen.has(c.path)) return;
+    seen.add(c.path);
+    const base = nested ? 1 : nameSim(c.oldName, c.newName);
+    const r = scoreCandidate(Object.assign({}, c, { nameSim: base }), oldPath, hints);
+    if (!nested && base < 0.45 && !r.hits) return;
+    const basis = [];
+    basis.push(nested ? '目录名相同（位于子文件夹内）' : '名称相似度 ' + Math.round(base * 100) + '%');
+    if (r.total) basis.push('附件命中 ' + r.hits + '/' + r.total);
+    if (r.score > base && hints && hints.lastUsedAt) {
+      const st = c.st || statSafe(c.path);
+      if (st && st.birthtimeMs > hints.lastUsedAt - 60000) basis.push('创建时间晚于最后一次使用');
+    }
+    scored.push({
+      path: c.path,
+      score: Math.min(1, Math.max(0, r.score)),
+      how: nested ? 'nested' : 'renamed',
+      basis
+    });
+  };
+  for (const c of candidates(oldPath, hints)) add(c, false);
+  for (const c of nestedCandidates(oldPath)) add(c, true);
+  scored.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path));
+  return { status, candidates: scored.slice(0, 6) };
+}
+
+module.exports = { healZone, nameSim, lcsLen, candidates, nestedCandidates, fileHints, classifyPath, suggest };

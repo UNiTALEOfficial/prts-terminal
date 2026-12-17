@@ -393,11 +393,38 @@ ipcMain.handle('win:flash', () => { if (win && !win.isDestroyed() && !win.isFocu
 ipcMain.handle('config:get', () => store.getPublicConfig());
 ipcMain.handle('config:set', (_e, patch) => store.setConfig(patch || {}));
 // ---------- API 链路 ----------
-ipcMain.handle('providers:save', (_e, d) => { const id = store.upsertProvider(d || {}); return { id, config: store.getPublicConfig() }; });
+ipcMain.handle('providers:save', (_e, d) => {
+  d = d || {};
+  try {
+    // 地址非法直接报错，不进入「确认重新授权」流程
+    if (d.baseUrl !== undefined) store.checkBaseUrl(d.baseUrl);
+    // 换地址且没填新 Key：先不保存，让界面明确确认是否重新授权（取消则整条旧配置原样不动）
+    if (d.id) {
+      const old = store.getPublicConfig().providers.find((p) => p.id === d.id);
+      if (old) {
+        const nextBase = d.baseUrl === undefined ? old.baseUrl : d.baseUrl;
+        const changed = store.baseUrlChanged(old.baseUrl, nextBase);
+        const hasNewKey = typeof d.apiKey === 'string' && !!d.apiKey.trim();
+        if (changed && !hasNewKey && d.confirmRebind !== true) {
+          return { id: d.id, config: store.getPublicConfig(), needsConfirm: true, addressChanged: true };
+        }
+      }
+    }
+    const id = store.upsertProvider(d);
+    return { id, config: store.getPublicConfig() };
+  } catch (e) {
+    return { error: String((e && e.message) || e), config: store.getPublicConfig() };
+  }
+});
 ipcMain.handle('providers:remove', (_e, id) => store.removeProvider(id));
+// 每条链路维护侦测请求序号：两次侦测逆序完成时，只接受最新一次请求的结果，
+// 并带上配置修订号，提交时若配置已变（密钥 / 地址 / 认证方式 / 手动模型）就丢弃。
+const detectSeq = new Map();
 ipcMain.handle('providers:detect', async (_e, id) => {
+  const seq = (detectSeq.get(id) || 0) + 1;
+  detectSeq.set(id, seq);
   const p = store.providerWithSecret(id);
-  if (!p) return { ok: false, error: '链路不存在' };
+  if (!p) return { ok: false, error: '链路不存在', config: store.getPublicConfig() };
   let r;
   try {
     r = await detect.detect(p);
@@ -405,13 +432,19 @@ ipcMain.handle('providers:detect', async (_e, id) => {
     // 兜底：无论如何都要回一个结果，否则渲染层的「侦测」按钮会一直转圈
     r = { ok: false, vendor: p.vendor || '', error: '侦测失败：' + String((e && e.message) || e) };
   }
+  if ((detectSeq.get(id) || 0) !== seq) {
+    return { ok: false, stale: true, error: '已有更新的侦测请求，本次结果已丢弃', config: store.getPublicConfig() };
+  }
   const info = { vendor: r.vendor || p.vendor || '', fetchedAt: Date.now(), error: r.ok ? '' : r.error };
-  if (r.ok) { info.models = mergeManual(p.models, r.models); info.authMode = r.authMode; }
-  // 侦测期间博士可能已经改了这条链路的地址：那就别把旧地址的结果写回去
-  const now = store.providerWithSecret(id);
-  if (!now) return { ok: false, error: '链路已被删除', config: store.getPublicConfig() };
-  if (now.baseUrl !== p.baseUrl) return { ok: false, error: '链路地址已修改，本次侦测结果已丢弃', config: store.getPublicConfig() };
-  store.setProviderDetect(id, info);
+  if (r.ok) {
+    info.models = Array.isArray(r.models) ? r.models : [];
+    info.autoMergeManual = true;       // 让 store 用提交时最新的手动模型列表合并
+    info.authMode = r.authMode;
+  }
+  const commit = store.setProviderDetect(id, info, { rev: p.rev });
+  if (!commit || commit.ok === false) {
+    return { ok: false, stale: true, error: (commit && commit.error) || '链路配置已修改，本次侦测结果已丢弃', config: store.getPublicConfig() };
+  }
   return { ...r, config: store.getPublicConfig() };
 });
 ipcMain.handle('providers:addModel', (_e, { id, model }) => {
@@ -434,10 +467,6 @@ ipcMain.handle('providers:test', async (_e, { id, model }) => {
   if (!p || !p.apiKey) return { ok: false, status: 0, ms: 0, body: '未填写 API Key' };
   return detect.testModel(p, model || 'claude-sonnet-4-5');
 });
-function mergeManual(old, fresh) {
-  const manual = (old || []).filter((m) => m.manual && !fresh.some((f) => f.id === m.id));
-  return fresh.concat(manual);
-}
 
 // ---------- 文件 / 目录 ----------
 ipcMain.handle('dialog:pickFolder', async (_e, defaultPath) => {
@@ -590,16 +619,32 @@ ipcMain.handle('memory:open', () => shell.openPath(store.memDir()));
 ipcMain.handle('sessions:list', async () => {
   store.cleanupTmp();
   const list = await store.listSessions();
-  // 部署区域找不到时 store 会自动找它的新家并改掉记录。修理放到后台跑：
-  // 它要扫目录、读记录比对附件，挡在列表前面就是「开机卡一下」。
-  // 修完用 zones:healed 告诉界面，界面自己把路径换成新的。
-  store.healInBackground((healed) => send('zones:healed', healed));
+  // 部署区域找不到时只扫描并给出候选建议（绝不改盘）。扫完推给界面，由用户确认后再迁移。
+  store.healInBackground((suggestions) => send('zones:suggested', suggestions));
   return list;
 });
 ipcMain.handle('sessions:load', (_e, id) => store.loadSession(id));
-ipcMain.handle('sessions:save', (_e, s) => store.saveSession(s));
+ipcMain.handle('sessions:save', (_e, s, opts) => store.saveSession(s, opts || {}));
 ipcMain.handle('sessions:savePatch', (_e, p) => store.savePatch(p));
 ipcMain.handle('sessions:delete', (_e, id) => { agent.forgetSession(id); return store.deleteSession(id); });
+// ---------- 部署区域建议 / 确认迁移 ----------
+ipcMain.handle('zones:suggest', async (_e, cwd) => {
+  try {
+    const list = await store.scanZones();
+    return cwd ? list.filter((x) => !x.from || x.from.toLowerCase() === String(cwd).toLowerCase()) : list;
+  } catch { return []; }
+});
+ipcMain.handle('zones:confirm', async (_e, opts) => {
+  try {
+    const res = await store.confirmZone(opts || {});
+    if (res && res.ok && res.applied && res.applied.length) {
+      send('zones:healed', { applied: res.applied, defaultCwd: res.defaultCwd });
+    }
+    return res;
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e), applied: [], skipped: [] };
+  }
+});
 
 // ---------- Agent ----------
 ipcMain.handle('agent:start', (_e, payload) => {
@@ -609,6 +654,10 @@ ipcMain.handle('agent:start', (_e, payload) => {
   } catch (e) {
     return { ok: false, error: '读取终端设置失败：' + String((e && e.message) || e) };
   }
+  if (!sel || sel.error || !sel.provider) {
+    // 失效选择（链路已删 / 端点已变 / 无 Key）：不调 SDK、不发任何网络请求
+    return { ok: false, code: (sel && sel.code) || 'ROUTE', error: (sel && sel.error) || '所选 API 链路不可用，请重新选择模型' };
+  }
   const runId = payload && payload.runId;
   // 不 await：流式事件经 agent:event 推送。但必须兜住异常，
   // 否则 start() 在最外层就抛错时渲染层的 run 永远等不到 done，发送按钮再也回不来。
@@ -616,7 +665,7 @@ ipcMain.handle('agent:start', (_e, payload) => {
     send('agent:event', { runId, type: 'error', message: String((e && (e.stack || e.message)) || e) });
     send('agent:event', { runId, type: 'done', failed: true });
   });
-  return { ok: true };
+  return { ok: true, route: { providerId: sel.providerId, endpoint: sel.endpoint, model: sel.model || '' } };
 });
 ipcMain.handle('agent:stop', (_e, runId) => agent.stop(runId));
 ipcMain.handle('agent:reply', (_e, { runId, reqId, result }) => agent.reply(runId, reqId, result));

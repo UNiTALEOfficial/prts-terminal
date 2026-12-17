@@ -408,6 +408,7 @@
   <span class="vf-load"><b>PWR</b><i id="vfLoad"><u></u><u></u><u></u><u></u><u></u><u></u></i></span>
   <span class="vf-grow"></span>
   <span class="vf-tag">PRTS · TERMINAL SERVICE</span>
+  <span class="vf-save" id="saveState" hidden></span>
   <span class="vf-clock" id="vfClock">--:--:--</span>
   <span class="vf-ver">v4.2.14</span>
 </footer>
@@ -420,6 +421,28 @@
     <div class="dlg-h"><b id="reqTitle">权限申请</b><small id="reqSub">Authorization required</small></div>
     <div id="reqBody" class="dlg-body"></div>
     <div id="reqBtns" class="dlg-btns"></div>
+  </div>
+</div>
+
+<!-- ========== 新版本提示（独立弹层，不再复用审批弹层） ========== -->
+<div id="updNoteLayer" class="layer" hidden>
+  <div class="dialog req" role="dialog" aria-modal="true" aria-labelledby="updNoteTitle">
+    <div class="dlg-stripe cyan"></div>
+    <i class="brk inset" aria-hidden="true"></i>
+    <div class="dlg-h"><b id="updNoteTitle">发现新版本</b><small id="updNoteSub">Update available</small></div>
+    <div id="updNoteBody" class="dlg-body"></div>
+    <div id="updNoteBtns" class="dlg-btns"></div>
+  </div>
+</div>
+
+<!-- ========== 部署区域迁移建议（只建议，确认后才迁移） ========== -->
+<div id="zoneLayer" class="layer" hidden>
+  <div class="dialog req" role="dialog" aria-modal="true" aria-labelledby="zoneTitle">
+    <div class="dlg-stripe"></div>
+    <i class="brk inset" aria-hidden="true"></i>
+    <div class="dlg-h"><b id="zoneTitle">部署区域可能已移动</b><small id="zoneSub">Working folder</small></div>
+    <div id="zoneBody" class="dlg-body"></div>
+    <div id="zoneBtns" class="dlg-btns"></div>
   </div>
 </div>
 

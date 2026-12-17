@@ -3,6 +3,7 @@ const { app, safeStorage } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const detect = require('./detect');
 
 const LEGACY_APPEND = [
   '你是 PRTS（Primitive Rhodes Island Terminal Service），罗德岛的终端服务系统。',
@@ -12,7 +13,7 @@ const LEGACY_APPEND = [
 
 const DEFAULT_APPEND = [
   '你是 PRTS（Primitive Rhodes Island Terminal Service），罗德岛的终端服务系统。',
-  '称呼用户为「博士」。默认使用简体中文，语气冷静、简洁、专业；角色设定只影响语气，不影响判断与能力。',
+  '称呼用户为「博士」。默认使用简体中文回复，语气冷静、简洁、专业；角色设定只影响语气，不影响判断与能力。',
   '',
   '工作方式：',
   '1. 能从代码、文件、命令里直接确认的事先确认再动手，不猜；确有必要才向博士提问。',
@@ -23,8 +24,10 @@ const DEFAULT_APPEND = [
   '6. 不擅自删除或覆盖数据；破坏性操作先问博士。'
 ].join('\n');
 
+const CFG_SCHEMA = 2;
+
 const DEFAULTS = {
-  providers: [],             // [{ id, name, baseUrl, authMode, apiKeyEnc, vendor, models:[{id,display,vendor}], fetchedAt, error }]
+  providers: [],             // [{ id, name, baseUrl, authMode, apiKeyEnc, vendor, models:[{id,display,vendor}], fetchedAt, error, rev }]
   active: null,              // { providerId, model }
   fastModel: '',
   maxThinkingTokens: 0,
@@ -121,13 +124,21 @@ const newId = () => 'p' + crypto.randomBytes(4).toString('hex');
 
 function hostName(u) { try { return new URL(u).host; } catch { return ''; } }
 
+const normalizeBaseUrl = detect.normalizeBaseUrl;
+const checkBaseUrl = detect.checkBaseUrl;
+function baseUrlChanged(a, b) {
+  return normalizeBaseUrl(a) !== normalizeBaseUrl(b);
+}
+
 /** 读取配置；把旧版单链路配置迁移为 providers[0] */
 function loadConfigRaw() {
   const raw = readJson(cfgFile(), {});
   const c = { ...DEFAULTS, ...raw };
+  let migrated = false;
   // 不能直接沿用 DEFAULTS.providers 那个数组：upsertProvider 往里 push 会永久改掉
   // 模块级默认值，之后配置一旦读不到，删掉的链路和 Key 会以「默认值」的身份回来
   c.providers = Array.isArray(c.providers) ? c.providers.slice() : [];
+  for (const p of c.providers) { if (p && !Number.isFinite(p.rev)) p.rev = 0; }
   if (!c.providers.length && (raw.apiKeyEnc || raw.baseUrl)) {
     const p = {
       id: newId(),
@@ -135,13 +146,11 @@ function loadConfigRaw() {
       baseUrl: raw.baseUrl || '',
       authMode: raw.authMode || 'x-api-key',
       apiKeyEnc: raw.apiKeyEnc || '',
-      vendor: '', models: [], fetchedAt: 0, error: ''
+      vendor: '', models: [], fetchedAt: 0, error: '', rev: 1
     };
     c.providers.push(p);
     c.active = { providerId: p.id, model: raw.model || '' };
-    for (const k of ['baseUrl', 'authMode', 'apiKeyEnc', 'model']) delete c[k];
-    saveRaw(c);                      // 立即落盘，保证迁移出的链路 id 稳定
-    return c;
+    migrated = true;                 // 与下面的 schema / fx 迁移一起落盘，保证迁移出的链路 id 稳定
   }
   for (const k of ['baseUrl', 'authMode', 'apiKeyEnc', 'model']) delete c[k];
   // 2.4.0 只该做一次升级：把旧版的 'max' / 缺省值升成 'full'。
@@ -150,12 +159,22 @@ function loadConfigRaw() {
   if (!['full', 'normal', 'lite', 'off'].includes(c.fx)) c.fx = 'full';
   // 4.2.1：4.1.8 的「自动降级」曾经把 fx 直接写进配置（lite），用户其实从没选过轻量，
   // 而且那时设置里选「轻量」也存不住。这里一次性迁回满配；之后存下的 lite 才是他真选的。
-  if (c.fx === 'lite' && !c.fxLiteMigrated) { c.fx = 'full'; c.fxLiteMigrated = true; saveRaw(c); }
+  // 用配置 schema 版本区分旧配置：只有旧 schema（没有版本号）才做这次迁移，
+  // 新装 / 当前 schema 下博士手动选的 lite 必须保留。
+  const legacySchema = raw.schema !== CFG_SCHEMA;
+  if (legacySchema) {
+    if (c.fx === 'lite' && !c.fxLiteMigrated) { c.fx = 'full'; c.fxLiteMigrated = true; }
+    c.schema = CFG_SCHEMA;
+    migrated = true;
+  } else {
+    c.schema = CFG_SCHEMA;
+    if (c.fxLiteMigrated) delete c.fxLiteMigrated;
+  }
   // 配色方案：老配置里没有这一项，落到默认的琥珀
   if (!['amber', 'crimson', 'abyss', 'mono'].includes(c.scheme)) c.scheme = 'amber';
   // 4.2.14：内置系统提示词换成了更强调「先核实、直接做完、如实报告」的版本。
   // 只有仍然停在旧默认值上的配置才迁移；博士自己改过的保持原样。
-  if (c.systemAppend === LEGACY_APPEND) { c.systemAppend = DEFAULT_APPEND; saveRaw(c); }
+  if (c.systemAppend === LEGACY_APPEND) { c.systemAppend = DEFAULT_APPEND; migrated = true; }
   // 当前选中的模型可能已经被删掉、或者换了 Base URL 之后失效了。
   // 以前照旧拿它去开战，每次都是 model not found；这里自愈：列表里没有就落回默认。
   const ap = c.active && c.providers.find((p) => p.id === c.active.providerId);
@@ -163,29 +182,64 @@ function loadConfigRaw() {
     const pick = ap.models.find((m) => /claude.*(sonnet|opus)/i.test(m.id)) || ap.models[0];
     c.active.model = pick.id;
   }
+  if (migrated) saveRaw(c);
   return c;
 }
 function saveRaw(c) {
   // 上一次读失败过：手上这份是默认值，写下去等于把真实配置覆盖成空配置
   if (cfgReadFailed) { console.warn('[prts] 配置读取失败过，跳过本次保存'); return; }
+  c.schema = CFG_SCHEMA;
   writeJson(cfgFile(), c);
 }
 
 function findProvider(c, id) { return c.providers.find((p) => p.id === id); }
 
-/** 主进程内部：解析出本次要用的 provider（含明文 Key）与模型 */
+function routeError(c, code, error, extra) {
+  return Object.assign({ cfg: c, provider: null, model: '', providerId: null, endpoint: '', error, code }, extra || {});
+}
+
+/**
+ * 主进程内部：解析出本次要用的 provider（含明文 Key）、模型与规范化端点。
+ * 区分「从未指定链路」和「指定的链路已失效」：
+ * 只有前者才能采用默认值；后者返回明确错误（provider 为 null），调用方不得发出任何请求。
+ */
 function resolveRun(sel) {
   const c = loadConfigRaw();
-  const want = sel && sel.providerId ? sel : c.active;
-  let p = want && findProvider(c, want.providerId);
-  if (!p) p = c.providers[0];
-  const model = (want && p && want.providerId === p.id && want.model) || '';
-  return { cfg: c, provider: p ? { ...p, apiKey: decrypt(p.apiKeyEnc) } : null, model };
+  const hasSel = !!(sel && typeof sel === 'object' && sel.providerId);
+  const want = hasSel ? sel : (c.active && c.active.providerId ? c.active : null);
+  if (want) {
+    const p = findProvider(c, want.providerId);
+    if (!p) {
+      return routeError(c, 'PROVIDER_MISSING', '所选 API 链路已不存在（可能已被删除），请重新选择模型后再发送', { providerId: want.providerId, model: want.model || '' });
+    }
+    const endpoint = normalizeBaseUrl(p.baseUrl) || 'https://api.anthropic.com';
+    const model = want.model || '';
+    const wantEndpoint = normalizeBaseUrl(want.endpoint) || 'https://api.anthropic.com';
+    if (want.endpoint !== undefined && want.endpoint !== null && wantEndpoint !== endpoint) {
+      return routeError(c, 'ENDPOINT_CHANGED', '该作战绑定的服务地址已变更，请重新选择模型后再发送', { providerId: p.id, model, endpoint });
+    }
+    const secret = decrypt(p.apiKeyEnc);
+    if (!secret) {
+      return routeError(c, 'NO_KEY', '该链路未配置可用的 API Key，请在终端设置中重新填写', { providerId: p.id, model, endpoint });
+    }
+    return { cfg: c, provider: { ...p, apiKey: secret }, model, providerId: p.id, endpoint };
+  }
+  // 从未指定过链路：可以采用有效默认值（优先第一条有可用 Key 的链路）
+  if (!c.providers.length) {
+    return routeError(c, 'NO_PROVIDER', '尚未配置 API 链路。请在「终端设置 / CONFIG」中添加。');
+  }
+  const p = c.providers.find((x) => !!decrypt(x.apiKeyEnc)) || c.providers[0];
+  const endpoint = normalizeBaseUrl(p.baseUrl) || 'https://api.anthropic.com';
+  const secret = decrypt(p.apiKeyEnc);
+  if (!secret) {
+    return routeError(c, 'NO_KEY', '该链路未配置可用的 API Key，请在终端设置中重新填写', { providerId: p.id, endpoint });
+  }
+  return { cfg: c, provider: { ...p, apiKey: secret }, model: '', providerId: p.id, endpoint };
 }
 function providerWithSecret(id) {
   const c = loadConfigRaw();
   const p = findProvider(c, id);
-  return p ? { ...p, apiKey: decrypt(p.apiKeyEnc) } : null;
+  return p ? { ...p, apiKey: decrypt(p.apiKeyEnc), rev: Number(p.rev) || 0 } : null;
 }
 
 /** 发给渲染进程：不含 Key 明文 */
@@ -195,7 +249,13 @@ function getPublicConfig() {
     ...c,
     providers: c.providers.map(({ apiKeyEnc, ...p }) => {
       const key = decrypt(apiKeyEnc);
-      return { ...p, hasKey: !!key, keyHint: key ? key.slice(0, 6) + '…' + key.slice(-4) : '' };
+      return {
+        ...p,
+        rev: Number(p.rev) || 0,
+        endpoint: normalizeBaseUrl(p.baseUrl) || 'https://api.anthropic.com',
+        hasKey: !!key,
+        keyHint: key ? key.slice(0, 6) + '…' + key.slice(-4) : ''
+      };
     }),
     hasKey: c.providers.some((p) => !!decrypt(p.apiKeyEnc)),
     defaultSystemAppend: DEFAULT_APPEND
@@ -215,48 +275,80 @@ function setConfig(patch) {
   if (!['ask', 'tray', 'quit'].includes(c.closeAction)) c.closeAction = 'ask';
   c.backgroundRun = c.backgroundRun !== false;
   c.autoUpdate = c.autoUpdate !== false;
+  c.schema = CFG_SCHEMA;
   saveRaw(c);
   return getPublicConfig();
 }
 
-/** 新增或修改一条链路；返回 provider id */
+/** 新增或修改一条链路；返回 provider id。地址非法时抛错且不改配置 */
 function upsertProvider(d) {
   const c = loadConfigRaw();
   let p = d.id && findProvider(c, d.id);
+  const isNew = !p;
   if (!p) {
-    p = { id: newId(), name: '', baseUrl: '', authMode: 'x-api-key', apiKeyEnc: '', vendor: '', models: [], fetchedAt: 0, error: '' };
+    p = { id: newId(), name: '', baseUrl: '', authMode: 'x-api-key', apiKeyEnc: '', vendor: '', models: [], fetchedAt: 0, error: '', rev: 0 };
     c.providers.push(p);
   }
+  const oldBase = p.baseUrl || '';
+  const oldNorm = normalizeBaseUrl(oldBase);
+  // 先校验新地址：非法输入直接抛错，整个配置原样不动
+  let nextBase = oldBase;
+  if (d.baseUrl !== undefined) nextBase = checkBaseUrl(d.baseUrl);
+  const baseChanged = !isNew && normalizeBaseUrl(nextBase) !== oldNorm;
   if (d.name !== undefined) p.name = String(d.name).trim();
   if (d.baseUrl !== undefined) {
-    const nb = String(d.baseUrl).trim();
-    if (nb !== p.baseUrl) { p.models = []; p.fetchedAt = 0; }
-    p.baseUrl = nb;
+    if (baseChanged) { p.models = []; p.fetchedAt = 0; p.error = ''; }
+    p.baseUrl = nextBase;
   }
   if (d.authMode !== undefined) p.authMode = d.authMode === 'bearer' ? 'bearer' : 'x-api-key';
-  if (typeof d.apiKey === 'string' && d.apiKey.trim()) p.apiKeyEnc = encrypt(d.apiKey.trim());
+  const newKey = typeof d.apiKey === 'string' && d.apiKey.trim();
+  if (newKey) p.apiKeyEnc = encrypt(d.apiKey.trim());
+  else if (baseChanged && d.confirmRebind !== true) {
+    // 地址变了、没有填新 Key、也没有明确确认重新授权：绝不能把旧密钥带到新地址
+    p.apiKeyEnc = '';
+    p.vendor = '';
+  }
   if (!p.name) p.name = hostName(p.baseUrl) || 'Anthropic 官方';
   if (!c.active) c.active = { providerId: p.id, model: '' };
+  p.rev = (Number(p.rev) || 0) + 1;
   saveRaw(c);
   return p.id;
 }
 function removeProvider(id) {
   const c = loadConfigRaw();
   c.providers = c.providers.filter((p) => p.id !== id);
-  if (c.active && c.active.providerId === id) c.active = c.providers[0] ? { providerId: c.providers[0].id, model: '' } : null;
+  // 选中的链路已失效：置空，绝不悄悄切到另一条链路
+  if (c.active && c.active.providerId === id) c.active = null;
   saveRaw(c);
   return getPublicConfig();
 }
-function setProviderDetect(id, info) {
+/**
+ * 提交侦测结果。expect.rev 与当前不一致（等待期间用户改了配置）则丢弃。
+ * info.autoMergeManual=true 时用提交时最新的手动模型列表合并，避免等待期间新增的手动模型被覆盖。
+ */
+function setProviderDetect(id, info, expect) {
   const c = loadConfigRaw();
   const p = findProvider(c, id);
-  if (!p) return;
-  Object.assign(p, info);
-  if (c.active && c.active.providerId === id && !c.active.model && p.models.length) {
+  if (!p) return { ok: false, error: '链路已被删除' };
+  if (expect && expect.rev !== undefined && (Number(p.rev) || 0) !== Number(expect.rev)) {
+    return { ok: false, stale: true, error: '链路配置已修改，本次侦测结果已丢弃' };
+  }
+  const patch = Object.assign({}, info || {});
+  if (patch.autoMergeManual) {
+    const manual = (p.models || []).filter((m) => m && m.manual);
+    const fresh = Array.isArray(patch.models) ? patch.models : [];
+    const freshIds = new Set(fresh.map((m) => m && m.id));
+    patch.models = fresh.concat(manual.filter((m) => !freshIds.has(m.id)));
+    delete patch.autoMergeManual;
+  }
+  Object.assign(p, patch);
+  p.rev = (Number(p.rev) || 0) + 1;
+  if (c.active && c.active.providerId === id && !c.active.model && Array.isArray(p.models) && p.models.length) {
     const pick = p.models.find((m) => /claude.*(sonnet|opus)/i.test(m.id)) || p.models[0];
     c.active.model = pick.id;
   }
   saveRaw(c);
+  return { ok: true, rev: p.rev };
 }
 
 // ---------- 长期记忆 ----------
@@ -306,7 +398,9 @@ function memoryInfo() {
 }
 
 // ---------- 作战记录 ----------
-const safeId = (id) => String(id || '').replace(/[^a-zA-Z0-9_-]/g, '');
+// ID 只接受合法且原样一致的字符，不再「删掉非法字符」——否则 a<b 与 ab 会指向同一个文件。
+const ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+function isValidId(id) { return typeof id === 'string' && ID_RE.test(id); }
 
 // 作战记录可能是几百 KB 到几 MB：同步读写在主进程里会把整个界面卡住，
 // 列表也改成并行异步读。
@@ -372,13 +466,12 @@ async function rawListSessions() {
   return out;
 }
 
-// ---------------- 部署区域自愈 ----------------
-// 博士用资源管理器把文件夹改名 / 搬家之后，每条作战记录里的绝对路径就都指着空处，
-// 发指令时会直接抛「部署区域（工作目录）不存在」。以前只能手动一个个重选。
-// 这里在第一次读记录时先修一遍：旧路径不存在就找它的新家，然后改掉磁盘上的记录，
-// 渲染层拿到的已经是新路径，界面上不会闪一下旧的。
-// 只在名字足够像、且没有第二个同样像的候选时才动手 —— 猜错比不猜更糟。
-const { healZone, fileHints } = require('./zoneheal');
+// ---------------- 部署区域建议（只建议、不写盘） ----------------
+// 博士用资源管理器把文件夹改名 / 搬家之后，每条作战记录里的绝对路径就都指着空处。
+// 这里只扫描并给出候选（原路径、状态、受影响记录、候选绝对路径与匹配依据），
+// 名字 / 创建时间 / 文件命中只用于排序。真正迁移必须由用户确认后走统一写入队列。
+const zoneheal = require('./zoneheal');
+const { fileHints, suggest: suggestZonePaths, classifyPath } = zoneheal;
 
 // 把「在旧目录里」的路径整体挪到新目录下。只认整段前缀，不会误伤名字相近的兄弟目录。
 const SEP = String.fromCharCode(92);
@@ -391,238 +484,343 @@ function remapUnder(p, map) {
   return p;
 }
 
-function writeJsonAtomic(file, obj) {
-  const tmp = file + '.' + process.pid + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(obj));
-  fs.renameSync(tmp, file);
+// 建议 token -> { from, sessions:[{ id, updatedAt }] }。确认时凭 token 与修订时间核对。
+const zoneSuggestions = new Map();
+let zoneSeq = 0;
+let lastHealReport = [];
+function trimZoneSuggestions() {
+  while (zoneSuggestions.size > 24) zoneSuggestions.delete(zoneSuggestions.keys().next().value);
 }
 
-// 返回 [{ id, title, from, to }]，调用方拿去做提示。
-async function healZones() {
+async function scanZones() {
   const d = sessDir();
   let names = [];
   try { names = await fs.promises.readdir(d); } catch { return []; }
   const files = names.filter((f) => f.endsWith('.json')).map((f) => path.join(d, f));
   if (!files.length) return [];
-
-  const heads = await Promise.all(files.map(async (f) => {
+  const heads = (await Promise.all(files.map(async (f) => {
     const h = await readHeaderAsync(f);
-    return h && h.id ? Object.assign({}, h, { __file: f }) : null;
-  }));
-  const alive = heads.filter(Boolean);
-  const bad = [...new Set(alive.map((h) => h.cwd).filter((p) => p && !fs.existsSync(p)))];
-  if (!bad.length) return [];
-
-  const hints = new Map();
-  for (const h of alive) {
-    if (!h.cwd || !bad.includes(h.cwd)) continue;
-    const cur = hints.get(h.cwd) || { files: [], lastUsedAt: 0 };
-    cur.lastUsedAt = Math.max(cur.lastUsedAt, h.updatedAt || 0);
-    hints.set(h.cwd, cur);
+    return h && h.id && isValidId(h.id) ? Object.assign({}, h, { __file: f }) : null;
+  }))).filter(Boolean);
+  const groups = new Map();
+  for (const h of heads) {
+    if (!h.cwd || typeof h.cwd !== 'string') continue;
+    let g = groups.get(h.cwd);
+    if (!g) { g = { from: h.cwd, sessions: [], lastUsedAt: 0 }; groups.set(h.cwd, g); }
+    g.sessions.push({ id: h.id, title: h.title || '', updatedAt: h.updatedAt || 0 });
+    g.lastUsedAt = Math.max(g.lastUsedAt, h.updatedAt || 0);
   }
-  const map = new Map();
-  for (const old of bad) {
-    const r = healZone(old, hints.get(old));
-    if (r && r.path !== old) map.set(old, r.path);
-  }
-
-  // 光看名字还认不出来的，再读整份记录，用它提到过的文件名补一刀。
-  // 一份文件只读一遍：以前是「每个认不出的旧路径 × 每个文件」地读，
-  // 24 条记录里有 6 个认不出的路径就要把 47 MB 全解析六遍，启动直接卡好几秒。
-  // 头部里已经带了 cwd，认不出来的那些路径一条都没提到的文件根本不用碰。
-  const unresolved = bad.filter((p) => !map.has(p));
-  if (unresolved.length) {
-    const hintFiles = new Map(unresolved.map((p) => [p, []]));
-    for (const h of alive) {
-      if (!hintFiles.has(h.cwd)) continue;
-      const full = await readJsonAsync(h.__file, null);
-      if (!full || !hintFiles.has(full.cwd)) continue;
-      const found = fileHints(full.items, full.cwd);
-      if (found.length) hintFiles.get(full.cwd).push(...found);
-    }
-    for (const old of unresolved) {
-      const found = hintFiles.get(old);
-      if (!found || !found.length) continue;
-      const r = healZone(old, Object.assign({}, hints.get(old) || {}, { files: found }));
-      if (r && r.path !== old) map.set(old, r.path);
-    }
-  }
-  if (!map.size) return [];
-
   const out = [];
-  // 只重写「cwd 真的在 map 里」的那几条。头部已经告诉我们每条用的是哪个路径，
-  // 没必要把没被改到的几十条大记录再整份读一遍、序列化一遍。
-  for (const h of alive) {
-    if (!map.has(h.cwd)) continue;
-    const s = await readJsonAsync(h.__file, null);
-    if (!s || !s.id) continue;
-    let changed = false;
-    const to = map.get(s.cwd);
-    if (to) {
-      out.push({ id: s.id, title: s.title || '', from: s.cwd, to });
-      s.cwd = to;
-      changed = true;
+  for (const g of groups.values()) {
+    const status = classifyPath(g.from);
+    if (status === 'ok') continue;
+    const hints = { files: [], lastUsedAt: g.lastUsedAt };
+    if (status === 'missing') {
+      const byId = new Map(heads.filter((h) => h.cwd === g.from).map((h) => [h.id, h]));
+      for (const s of g.sessions) {
+        const h = byId.get(s.id);
+        if (!h) continue;
+        const full = await readJsonAsync(h.__file, null);
+        if (!full || !Array.isArray(full.items)) continue;
+        for (const f of fileHints(full.items, g.from)) {
+          if (!hints.files.includes(f)) hints.files.push(f);
+        }
+      }
     }
-    // 附件路径跟着搬；对话正文一个字都不碰，免得篡改历史记录
-    for (const item of s.items || []) {
-      if (!Array.isArray(item.files)) continue;
-      const next = item.files.map((p) => remapUnder(p, map));
-      if (next.some((p, i) => p !== item.files[i])) { item.files = next; changed = true; }
-    }
-    if (changed) {
-      try {
-        writeJsonAtomic(h.__file, s);
-        lastSaved.delete(s.id);          // 渲染层之后整份保存时以新内容为准
-        deleted.delete(s.id);
-      } catch { /* 写不进去就算了，别因为修路径把启动搞挂 */ }
-    }
+    const sg = suggestZonePaths(g.from, hints);
+    const token = 'zs' + Date.now().toString(36) + '-' + (++zoneSeq);
+    zoneSuggestions.set(token, { from: g.from, sessions: g.sessions.map((s) => ({ id: s.id, updatedAt: s.updatedAt })) });
+    trimZoneSuggestions();
+    out.push({ token, from: g.from, status: sg.status, sessions: g.sessions, candidates: sg.candidates });
   }
   lastHealReport = out;
-  if (out.length) {
-    try {
-      const cfg = readJson(cfgFile(), null);
-      if (cfg && cfg.defaultCwd && map.has(cfg.defaultCwd)) setConfig({ defaultCwd: map.get(cfg.defaultCwd) });
-    } catch { /* ignore */ }
-  }
   return out;
 }
 
-// 自愈改动了哪些路径，界面要知道（启动时提示一次就够）
-let lastHealReport = [];
+// 保持旧接口名：现在只返回建议，绝不改写磁盘
+async function healZones() { return scanZones(); }
+
 function takeHealReport() { const r = lastHealReport; lastHealReport = []; return r; }
 
-// 自愈不再挡在读取前面：它要扫目录、比对文件，长记录一多就是几百毫秒到几秒。
-// 先把手里的记录交出去让界面画起来，修完再推一次事件（界面收到后自己改路径）。
+// 部署区域扫描不再挡在读取前面：先把手里的记录交出去让界面画起来，扫完把建议推给界面。
 let healStarted = false;
 function healInBackground(onDone) {
   if (healStarted) return;
   healStarted = true;
-  healZones()
+  scanZones()
     .then((r) => { if (r && r.length && onDone) onDone(r); })
-    .catch(() => { /* 自愈失败不影响正常使用 */ });
+    .catch(() => { /* 扫描失败不影响正常使用 */ });
 }
 async function listSessions() {
   return rawListSessions();
 }
-function loadSession(id) { return readJson(path.join(sessDir(), safeId(id) + '.json'), null); }
+function loadSession(id) {
+  if (!isValidId(id)) return null;
+  return readJson(path.join(sessDir(), id + '.json'), null);
+}
 
-// 渲染层每 2.5 秒就会整份保存一次，内容没变就不落盘；
-// 同一份记录按顺序串行写（先写临时文件再改名），不会写出半截 JSON。
-const lastSaved = new Map();
-const saveChain = new Map();
-const deleted = new Set();          // 已删除的作战 id：排队中的保存遇到就放弃
-let saveSeq = 0;
-// 渲染层现在直接把序列化好的文本发过来（见 app.js 的 persist）：
+// 渲染层提交的是序列化好的文本（见 app.js 的 persist）：
 // 以前它先深拷贝一份对象、跨进程送几 MB 的对象图，主进程再 stringify 一遍，
 // 一次保存光序列化就要 50ms 以上，全压在被流式输出占满的主线程旁边。
-function saveSession(s) {
+//
+// 写入顺序规则（P0-3）：
+//  - 每个会话一条串行队列；去重、删除检查、基线修订号校验都在队列内按执行时的已提交状态判断；
+//  - committed 记录主进程「已成功改名提交」的文本与修订号（进程启动随机 EPOCH + 自增序号，重启不复用）；
+//  - 只有写临时文件、校验、rename 成功后才推进 committed 与修订号；失败保留 .failed 副本并清缓存；
+//  - 删除与迁移共用同一条队列。
+const committed = new Map();       // id -> { text, rev }
+const saveChain = new Map();       // id -> Promise tail
+const deleted = new Set();         // 已删除的作战 id：排队中的保存遇到就放弃
+const EPOCH = crypto.randomBytes(4).toString('hex');
+let revSeq = 0;
+let writeSeq = 0;
+const MAX_COMMITTED = 6;
+
+function enqueue(id, fn) {
+  const prev = saveChain.get(id) || Promise.resolve();
+  const job = prev.then(() => fn());
+  const tail = job.then(() => {}, () => {});
+  saveChain.set(id, tail);
+  tail.then(() => { if (saveChain.get(id) === tail) saveChain.delete(id); });
+  return job;
+}
+function rememberCommitted(id, text, rev) {
+  committed.delete(id);
+  committed.set(id, { text, rev });
+  while (committed.size > MAX_COMMITTED) committed.delete(committed.keys().next().value);
+}
+function extractSerializedId(text) {
+  const m = /^\{\s*"id"\s*:\s*"([^"]*)"/.exec(text);
+  if (m) return m[1];
+  const m2 = /^\{[\s\S]{0,1024}?"id"\s*:\s*"([^"]*)"/.exec(text);
+  return m2 ? m2[1] : '';
+}
+function validSessionText(id, text) {
+  if (typeof text !== 'string' || text.length < 2) return false;
+  if (text[0] !== '{' || text[text.length - 1] !== '}') return false;
+  if (text.indexOf('"items":[') < 0) return false;
+  if (extractSerializedId(text) !== id) return false;
+  if (text.length <= 2 * 1024 * 1024) {
+    try { const o = JSON.parse(text); if (!o || typeof o !== 'object' || o.id !== id) return false; } catch { return false; }
+  }
+  return true;
+}
+// 同目录写临时文件 -> 校验落盘内容 -> rename 原子替换。失败保留 .failed-<ts> 副本。
+async function writeSessionText(id, text) {
+  const d = sessDir();
+  const file = path.join(d, id + '.json');
+  const tmp = file + '.' + process.pid + '.' + (++writeSeq) + '.tmp';
+  try {
+    await fs.promises.writeFile(tmp, text, 'utf8');
+    const st = await fs.promises.stat(tmp);
+    if (st.size !== Buffer.byteLength(text, 'utf8')) throw new Error('临时文件长度不一致');
+    if (text.length <= 2 * 1024 * 1024) JSON.parse(text);
+    await fs.promises.rename(tmp, file);
+    return true;
+  } catch (e) {
+    try { await fs.promises.rename(tmp, tmp.replace(/\.tmp$/, '') + '.failed-' + Date.now()); }
+    catch { try { await fs.promises.unlink(tmp); } catch { /* ignore */ } }
+    console.warn('[prts] 作战记录写入失败', id, e && e.message);
+    return false;
+  }
+}
+
+function saveSession(s, opts) {
+  opts = opts || {};
   let text, id;
   if (typeof s === 'string') {
-    // 文本形式：id 从头部读，省得为了拿个 id 再解析整个 7MB
-    const m = /^\{\s*"id":\s*"([^"]*)"/.exec(s);
-    id = safeId(m && m[1]);
-    if (!id) return Promise.resolve(false);
-    // 只做形状校验，不再完整解析一遍：JSON.stringify 出来的东西自己不会坏，
-    // 真正要防的是被截断的文本，首尾两个字符就够判断了。
-    if (s[0] !== '{' || s[s.length - 1] !== '}') return Promise.resolve(false);
     text = s;
+    id = extractSerializedId(s);
+    if (!isValidId(id)) return Promise.resolve({ ok: false, error: 'invalid id' });
   } else {
-    if (!s || !safeId(s.id)) return Promise.resolve(false);
-    id = safeId(s.id);
-    // 不再带缩进：7 MB 的缩进版比紧凑版大 5%，多出来的空白既不能读（没人手动看
-    // 作战记录）也要多写一遍。要调试的话 operations 下随便拖进编辑器格式化即可。
-    try { text = JSON.stringify(s); } catch { return Promise.resolve(false); }
+    if (!s || !isValidId(s.id)) return Promise.resolve({ ok: false, error: 'invalid id' });
+    id = s.id;
+    try { text = JSON.stringify(s); } catch { return Promise.resolve({ ok: false, error: 'serialize' }); }
   }
-  return saveText(id, text);
+  if (!validSessionText(id, text)) return Promise.resolve({ ok: false, error: 'invalid session text' });
+  return enqueue(id, async () => {
+    if (deleted.has(id)) return { ok: false, error: 'deleted' };
+    const cur = committed.get(id);
+    if (opts.baseRev && cur && cur.rev !== opts.baseRev) {
+      return { ok: false, conflict: true, rev: cur.rev };
+    }
+    if (cur && cur.text === text) return { ok: true, rev: cur.rev };
+    const ok = await writeSessionText(id, text);
+    if (!ok) { committed.delete(id); return { ok: false, error: 'write' }; }
+    const rev = EPOCH + '-' + (++revSeq);
+    rememberCommitted(id, text, rev);
+    return { ok: true, rev };
+  }).catch(() => ({ ok: false, error: 'write' }));
 }
 
 // 增量保存：渲染层只送变了的那一段（见 renderer/persist.js 的 sessionText）。
-// 主进程手里留着上一份完整文本，中间没动的记录按偏移剪下来拼回去 —— 否则每次保存
-// 都要把 20 MB 的字符串整个跨进程拷一遍，渲染主线程一次卡 120ms 以上，作战越长
-// 抖得越厉害。对不上号（主进程重启过 / 这条被别的实例写过 / 记录被挤出了缓存）
-// 就回 needFull，让渲染层整份重发。
+// 必须带上主进程确认过的修订号；偏移全部是 JS 字符串（UTF-16）单位。
 function savePatch(p) {
-  const id = safeId(p && p.id);
-  if (!id || deleted.has(id)) return Promise.resolve({ ok: false });
-  const prev = lastSaved.get(id);
-  const base = Number(p.base), headLen = Number(p.headLen), from = Number(p.from);
-  const prefix = typeof p.prefix === 'string' ? p.prefix : '';
-  const tail = typeof p.tail === 'string' ? p.tail : null;
-  if (typeof prev !== 'string' || tail === null) return Promise.resolve({ ok: false, needFull: true });
-  // 头部（"items":[ 之前那截）每次整段重送，它包含标题 / 更新时间 / 用量统计；
-  // 中间要复用的那截从主进程手里这份里剪，偏移按新头部长度对齐。
-  const prevHead = prev.indexOf('"items":[') + '"items":['.length;
-  const midLen = from - headLen;
-  const midEnd = prevHead + midLen;
-  if (prevHead < 8 || !(headLen >= 0) || !(midLen >= 0) || midEnd > prev.length) {
-    return Promise.resolve({ ok: false, needFull: true });
-  }
-  if (prefix.length !== headLen) return Promise.resolve({ ok: false, needFull: true });
-  // 锚点：复用区末尾 64 个字符必须一模一样，防止长度恰好相同的另一份内容被拼串
-  const anchor = typeof p.anchor === 'string' ? p.anchor : '';
-  if (prev.slice(Math.max(prevHead, midEnd - 64), midEnd) !== anchor) {
-    return Promise.resolve({ ok: false, needFull: true });
-  }
-  const text = prefix + prev.slice(prevHead, midEnd) + tail;
-  return saveText(id, text).then((ok) => (ok ? { ok: true } : { ok: false }));
+  const id = p && p.id;
+  if (!isValidId(id)) return Promise.resolve({ ok: false, error: 'invalid id' });
+  return enqueue(id, async () => {
+    if (deleted.has(id)) return { ok: false, error: 'deleted' };
+    const cur = committed.get(id);
+    if (!cur) return { ok: false, needFull: true, cacheMiss: true };
+    const prefix = typeof p.prefix === 'string' ? p.prefix : '';
+    const tail = typeof p.tail === 'string' ? p.tail : null;
+    if (tail === null) return { ok: false, needFull: true };
+    // 没有修订号（旧契约）当作缓存缺失，走全量
+    if (typeof p.rev !== 'string' || !p.rev) return { ok: false, needFull: true };
+    if (p.rev !== cur.rev) return { ok: false, needFull: true, conflict: true, rev: cur.rev };
+    const base = Number(p.base), headLen = Number(p.headLen), from = Number(p.from);
+    if (!Number.isFinite(base) || !Number.isFinite(headLen) || !Number.isFinite(from)) return { ok: false, needFull: true };
+    const prev = cur.text;
+    if (base !== prev.length) return { ok: false, needFull: true, conflict: true, rev: cur.rev };
+    const marker = '"items":[';
+    const idx = prev.indexOf(marker);
+    if (idx < 0) return { ok: false, needFull: true };
+    const prevHead = idx + marker.length;
+    const midLen = from - headLen;
+    const midEnd = prevHead + midLen;
+    if (!(headLen >= 0) || !(midLen >= 0) || midEnd > prev.length) return { ok: false, needFull: true };
+    if (prefix.length !== headLen) return { ok: false, needFull: true };
+    // 锚点：复用区末尾最多 64 个字符必须一模一样，防止长度恰好相同的另一份内容被拼串
+    const anchor = typeof p.anchor === 'string' ? p.anchor : '';
+    if (prev.slice(Math.max(prevHead, midEnd - 64), midEnd) !== anchor) {
+      return { ok: false, needFull: true, conflict: true, rev: cur.rev };
+    }
+    const text = prefix + prev.slice(prevHead, midEnd) + tail;
+    if (!validSessionText(id, text)) return { ok: false, needFull: true };
+    if (text === prev) return { ok: true, rev: cur.rev };
+    const ok = await writeSessionText(id, text);
+    if (!ok) { committed.delete(id); return { ok: false, error: 'write' }; }
+    const rev = EPOCH + '-' + (++revSeq);
+    rememberCommitted(id, text, rev);
+    return { ok: true, rev };
+  }).catch(() => ({ ok: false, error: 'write' }));
 }
 
-function saveText(id, text) {
-  if (lastSaved.get(id) === text) return Promise.resolve(true);
-  if (deleted.has(id)) return Promise.resolve(false);       // 已删除的作战不许再被写回来
-  const file = path.join(sessDir(), id + '.json');
-  const tmp = file + '.' + process.pid + '.' + (++saveSeq) + '.tmp';
-  const prev = saveChain.get(id) || Promise.resolve();
-  const job = prev
-    .then(() => {
-      // 排队期间被删掉了：这时候再写就是把删掉的作战复活
-      if (deleted.has(id)) return false;
-      return fs.promises.writeFile(tmp, text, 'utf8');
-    })
-    .then((r) => (r === false ? false : fs.promises.rename(tmp, file).then(() => {
-      lastSaved.set(id, text);
-      // 这份文本只用来跳过「内容没变的重复保存」。留着每条作战的全文，
-      // 记录一多就是几十上百 MB 常驻在主进程里，只留最近几条就够。
-      while (lastSaved.size > 6) lastSaved.delete(lastSaved.keys().next().value);
-      return true;
-    })))
-    .catch((e) => {
-      lastSaved.delete(id);                       // 失败了下一次还会重试
-      // 写完却改不了名（被杀软 / 编辑器占着）时，tmp 是这次保存唯一的完整副本，留着
-      try { fs.renameSync(tmp, tmp + '.failed-' + Date.now()); } catch { try { fs.unlinkSync(tmp); } catch { /* ignore */ } }
-      console.warn('[prts] 作战记录写入失败', id, e && e.message);
-      return false;
-    });
-  saveChain.set(id, job);
-  job.then(() => { if (saveChain.get(id) === job) saveChain.delete(id); });
-  return job;
-}
-// 删除要先等这条记录的写作业落地：否则一个已经排队的 rename 会在 unlink 之后
-// 把文件重新创建出来，删掉的作战重启后又出现
+// 删除和写入共用同一条会话队列：先置删除标记（排队中的写作业执行时看到就放弃），
+// 已排队的写落地后再 unlink，避免 rename 在 unlink 之后把文件重新创建出来。
 function deleteSession(id) {
-  const sid = safeId(id);
-  deleted.add(sid);
-  const wait = saveChain.get(sid) || Promise.resolve();
-  return wait.then(() => new Promise((resolve) => {
-    const file = path.join(sessDir(), sid + '.json');
-    lastSaved.delete(sid);
-    fs.unlink(file, (e) => {
-      if (e && e.code !== 'ENOENT') { deleted.delete(sid); resolve(false); return; }
-      try {                                     // 残留的临时文件一并清掉
-        for (const f of fs.readdirSync(sessDir())) {
-          if (f.startsWith(sid + '.json.') && /\.(tmp|failed-\d+)$/.test(f)) fs.unlinkSync(path.join(sessDir(), f));
+  if (!isValidId(id)) return Promise.resolve(false);
+  deleted.add(id);
+  return enqueue(id, async () => {
+    committed.delete(id);
+    const file = path.join(sessDir(), id + '.json');
+    try {
+      await fs.promises.unlink(file);
+    } catch (e) {
+      if (!(e && e.code === 'ENOENT')) { deleted.delete(id); return false; }
+    }
+    try {                                     // 残留的临时文件一并清掉
+      for (const f of await fs.promises.readdir(sessDir())) {
+        if (f.startsWith(id + '.json.') && /\.(tmp|failed-\d+)$/.test(f)) {
+          await fs.promises.unlink(path.join(sessDir(), f)).catch(() => {});
         }
-      } catch { /* ignore */ }
-      resolve(true);
-    });
-  }));
+      }
+    } catch { /* ignore */ }
+    return true;                              // 保留删除标记，防止复活
+  }).catch(() => { deleted.delete(id); return false; });
+}
+
+// 经用户确认后，按会话 ID 在统一写入队列内迁移：重新读取最新 JSON，核对原路径、
+// 更新时间（期间改标题等变动会跳过）和删除状态；只改这些会话的 cwd 与文件路径前缀。
+function migrateOneSession(exp, from, to) {
+  const id = exp && exp.id;
+  if (!isValidId(id)) return Promise.resolve({ id, ok: false, reason: 'invalid' });
+  return enqueue(id, async () => {
+    if (deleted.has(id)) return { id, ok: false, reason: 'deleted' };
+    const file = path.join(sessDir(), id + '.json');
+    let raw;
+    try { raw = await fs.promises.readFile(file, 'utf8'); }
+    catch (e) { return { id, ok: false, reason: e && e.code === 'ENOENT' ? 'deleted' : 'read' }; }
+    let s;
+    try { s = JSON.parse(raw); } catch { return { id, ok: false, reason: 'corrupt' }; }
+    if (!s || s.id !== id) return { id, ok: false, reason: 'corrupt' };
+    if (s.cwd !== from) return { id, ok: false, reason: 'changed' };
+    if (exp.updatedAt && s.updatedAt !== exp.updatedAt) return { id, ok: false, reason: 'changed' };
+    s.cwd = to;
+    const changes = [];
+    const missingAll = [];
+    const items = Array.isArray(s.items) ? s.items : [];
+    for (let idx = 0; idx < items.length; idx++) {
+      const item = items[idx];
+      if (!item || !Array.isArray(item.files)) continue;
+      const next = [];
+      const missing = [];
+      let changed = false;
+      for (const p of item.files) {
+        const mapped = remapUnder(p, [[from, to]]);
+        if (mapped !== p) {
+          changed = true;
+          next.push(mapped);
+          // 附件是文件不是目录：不能拿 classifyPath 的 'ok'（只表示目录存在）来判断
+          let exists = false;
+          try { exists = fs.existsSync(mapped); } catch { exists = false; }
+          if (!exists) missing.push(mapped);
+        } else next.push(p);
+      }
+      if (changed) {
+        item.files = next;
+        if (missing.length) {
+          item.filesMissing = missing;
+          for (const m of missing) if (!missingAll.includes(m)) missingAll.push(m);
+        } else delete item.filesMissing;
+        changes.push({ idx, files: next, filesMissing: missing });
+      }
+    }
+    const text = JSON.stringify(s);
+    if (!validSessionText(id, text)) return { id, ok: false, reason: 'corrupt' };
+    const ok = await writeSessionText(id, text);
+    if (!ok) return { id, ok: false, reason: 'write' };
+    committed.delete(id);          // 渲染层之后整份保存时以新内容为准（且不会复活删除）
+    return { id, ok: true, from, to, title: s.title || '', changes, missing: missingAll };
+  }).catch(() => ({ id, ok: false, reason: 'write' }));
+}
+
+async function confirmZone(opts) {
+  opts = opts || {};
+  const entry = opts.token && zoneSuggestions.get(opts.token);
+  if (!entry) return { ok: false, error: '建议已过期，请重新扫描部署区域', applied: [], skipped: [] };
+  const to = typeof opts.to === 'string' ? opts.to.trim() : '';
+  if (!to) return { ok: false, error: '未选择目标文件夹', applied: [], skipped: [] };
+  const toStatus = classifyPath(to);
+  if (toStatus !== 'ok') {
+    const msg = toStatus === 'file' ? '目标路径是文件，不是文件夹'
+      : toStatus === 'offline' ? '目标所在位置暂时不可用'
+      : toStatus === 'permission' ? '没有权限访问目标文件夹'
+      : '目标文件夹不存在';
+    return { ok: false, error: msg, applied: [], skipped: [] };
+  }
+  const wanted = Array.isArray(opts.sessionIds) && opts.sessionIds.length ? new Set(opts.sessionIds) : null;
+  const list = entry.sessions.filter((s) => !wanted || wanted.has(s.id));
+  const applied = [];
+  const skipped = [];
+  for (const exp of list) {
+    const r = await migrateOneSession(exp, entry.from, to);
+    if (r && r.ok) applied.push(r);
+    else skipped.push(r || { id: exp.id, ok: false, reason: 'unknown' });
+  }
+  let defaultCwd = null;
+  if (applied.length) {
+    try {
+      const c = loadConfigRaw();
+      if (c.defaultCwd && c.defaultCwd === entry.from) {
+        setConfig({ defaultCwd: to });
+        defaultCwd = to;
+      }
+    } catch { /* ignore */ }
+    const appliedIds = new Set(applied.map((a) => a.id));
+    const remain = entry.sessions.filter((s) => !appliedIds.has(s.id));
+    if (!remain.length) zoneSuggestions.delete(opts.token);
+    else entry.sessions = remain;
+  }
+  return { ok: applied.length > 0, from: entry.from, to, applied, skipped, defaultCwd };
 }
 
 module.exports = {
   DEFAULT_APPEND,
   resolveRun, providerWithSecret, getPublicConfig, setConfig,
   upsertProvider, removeProvider, setProviderDetect,
+  normalizeBaseUrl, checkBaseUrl, baseUrlChanged,
   memDir, memoryPrompt, memoryInfo,
   listSessions, loadSession, saveSession, savePatch, deleteSession, cleanupTmp,
-  healZones, healInBackground, takeHealReport
+  healZones, scanZones, healInBackground, takeHealReport, confirmZone, isValidId
 };

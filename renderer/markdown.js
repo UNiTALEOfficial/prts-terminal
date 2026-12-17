@@ -24,27 +24,96 @@
   }
 
   // ---- 行内 ----
+  // 先把代码、图片、链接、裸 URL 与普通文本分开，只对普通文本做强调。
+  // 以前是对整串（链接标签、data-path、href 都混在里面）跑 __ / * 正则，
+  // 会把 file:///D:/project/__tests__/build.log 里的 __tests__ 改成 <strong>。
+  function emph(s) {
+    return s.replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>')
+      .replace(/(^|[^_\w])__([^_\n]+?)__(?![_\w])/g, '$1<strong>$2</strong>')
+      .replace(/(^|[^*\w])\*([^*\n]+?)\*(?!\*)/g, '$1<em>$2</em>')
+      .replace(/(^|[^_\w])_([^_\n]+?)_(?![_\w])/g, '$1<em>$2</em>')
+      .replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
+  }
+  function renderLink(label, url, image) {
+    const text = image ? '图像：' + label : label;
+    const lab = emph(esc(text));
+    const fm = /^(?:computer|file):\/{2,3}(.+)$/i.exec(url);
+    if (fm) {
+      let p = fm[1];
+      try { p = decodeURIComponent(p); } catch (e) { /* 保持原样 */ }
+      return '<a href="#" class="file-link" data-path="' + esc(p) + '" title="' + esc(p) + '">' + lab + '</a>';
+    }
+    const u = /^(https?:|mailto:)/i.test(url) ? url : '#';
+    return '<a href="' + esc(u) + '" target="_blank" rel="noreferrer">' + lab + '</a>';
+  }
+  // s[i] === '['：解析 [label](url "title")；允许 URL 里成对括号
+  function parseLink(s, i) {
+    let j = i + 1;
+    let label = '';
+    while (j < s.length && s[j] !== ']' && s[j] !== '\n') label += s[j++];
+    if (s[j] !== ']' || s[j + 1] !== '(') return null;
+    j += 2;
+    let depth = 1, k = j;
+    while (k < s.length && s[k] !== '\n') {
+      if (s[k] === '(') depth++;
+      else if (s[k] === ')') { depth--; if (depth === 0) break; }
+      k++;
+    }
+    if (depth !== 0) return null;
+    const inner = s.slice(j, k).trim();
+    if (!inner) return null;
+    let url, rest;
+    if (inner[0] === '<') {
+      const e = inner.indexOf('>');
+      if (e < 0) return null;
+      url = inner.slice(1, e);
+      rest = inner.slice(e + 1).trim();
+    } else {
+      const sp = inner.search(/\s/);
+      url = sp < 0 ? inner : inner.slice(0, sp);
+      rest = sp < 0 ? '' : inner.slice(sp).trim();
+    }
+    if (!url) return null;
+    if (rest && !/^(?:"[^"]*"|'[^']*'|\([^)]*\))$/.test(rest)) return null;
+    return { label, url, end: k + 1 };
+  }
+  function renderPlain(s) {
+    const links = [];
+    let out = '', last = 0, m;
+    const re = /(^|[\s(])(https?:\/\/[^\s<)]+[^\s<).,;:!?'"，。])/g;
+    while ((m = re.exec(s))) {
+      out += emph(esc(s.slice(last, m.index) + m[1]));
+      links.push(esc(m[2]));
+      out += '\u0001' + (links.length - 1) + '\u0001';
+      last = re.lastIndex;
+    }
+    out += emph(esc(s.slice(last)));
+    return out.replace(/\u0001(\d+)\u0001/g, (_, k) => '<a href="' + links[+k] + '" target="_blank" rel="noreferrer">' + links[+k] + '</a>');
+  }
   function inline(src) {
-    const codes = [];
-    let s = src.replace(/`([^`\n]+)`/g, (_, c) => { codes.push(c); return '\u0000' + (codes.length - 1) + '\u0000'; });
-    s = esc(s);
-    s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)[^)]*\)/g, (_, alt, url) => '[图像：' + alt + '](' + url + ')');
-    s = s.replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\)/g, (_, t, url) => {
-      const fm = url.match(/^(?:computer|file):\/{2,3}(.+)$/i);
-      if (fm) {
-        let p = fm[1].replace(/&amp;/g, '&');
-        try { p = decodeURIComponent(p); } catch (e) { /* 保持原样 */ }
-        return '<a href="#" class="file-link" data-path="' + esc(p) + '" title="' + esc(p) + '">' + t + '</a>';
+    src = String(src);
+    let out = '';
+    let i = 0, plain = '';
+    const flush = () => { if (plain) { out += renderPlain(plain); plain = ''; } };
+    while (i < src.length) {
+      const ch = src[i];
+      if (ch === '`') {
+        const m = /^`([^`\n]+)`/.exec(src.slice(i));
+        if (m) { flush(); out += '<code>' + esc(m[1]) + '</code>'; i += m[0].length; continue; }
       }
-      const u = /^(https?:|mailto:)/i.test(url) ? url : '#';
-      return '<a href="' + u + '" target="_blank" rel="noreferrer">' + t + '</a>';
-    });
-    s = s.replace(/(^|[\s(])(https?:\/\/[^\s<)]+[^\s<).,;:!?'"，。])/g, '$1<a href="$2" target="_blank" rel="noreferrer">$2</a>');
-    s = s.replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>').replace(/__([^_\n]+?)__/g, '<strong>$1</strong>');
-    s = s.replace(/(^|[^*\w])\*([^*\n]+?)\*(?!\*)/g, '$1<em>$2</em>');
-    s = s.replace(/(^|[^_\w])_([^_\n]+?)_(?![_\w])/g, '$1<em>$2</em>');
-    s = s.replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
-    return s.replace(/\u0000(\d+)\u0000/g, (_, i) => '<code>' + esc(codes[+i]) + '</code>');
+      if (ch === '!' && src[i + 1] === '[') {
+        const l = parseLink(src, i + 1);
+        if (l) { flush(); out += renderLink(l.label, l.url, true); i = l.end; continue; }
+      }
+      if (ch === '[') {
+        const l = parseLink(src, i);
+        if (l) { flush(); out += renderLink(l.label, l.url, false); i = l.end; continue; }
+      }
+      plain += ch;
+      i++;
+    }
+    flush();
+    return out;
   }
 
   // ---- 块级 ----

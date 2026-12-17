@@ -1,8 +1,32 @@
 // API 链路侦测：识别服务方、拉取模型列表、测试 Claude 协议连通性
 const M = require('../renderer/models.js');
 
+// 统一规范化服务地址：小写协议与主机、省略默认端口、去掉末尾斜杠与末尾 /v1。
+// 空串代表内置官方服务（返回 ''）；非法输入原样返回 trim 结果，交给调用方校验（不会悄悄变成官方地址）。
 function normalizeBaseUrl(u) {
-  return String(u || '').trim().replace(/\/+$/, '').replace(/\/v1$/i, '');
+  const raw = String(u || '').trim();
+  if (!raw) return '';
+  let url;
+  try { url = new URL(raw); } catch { return raw.replace(/\/+$/, '').replace(/\/v1$/i, ''); }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return raw.replace(/\/+$/, '').replace(/\/v1$/i, '');
+  const proto = url.protocol.toLowerCase();
+  const host = url.hostname.toLowerCase();
+  // WHATWG URL 的 host 已对默认端口省略（https:443 / http:80）
+  const hostPort = url.port ? host + ':' + url.port : host;
+  let pathname = url.pathname.replace(/\/+$/, '');
+  pathname = pathname.replace(/\/v1$/i, '').replace(/\/+$/, '');
+  return proto + '//' + hostPort + pathname;
+}
+
+// 校验并返回保存用的地址：空串允许（内置官方服务），否则必须是 http/https 的合法 URL。
+function checkBaseUrl(u) {
+  const raw = String(u === undefined || u === null ? '' : u).trim();
+  if (!raw) return '';
+  let url;
+  try { url = new URL(raw); } catch { throw new Error('服务地址格式不正确，需要 http:// 或 https:// 开头'); }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('服务地址仅支持 http:// 或 https://');
+  if (!url.hostname) throw new Error('服务地址缺少主机名');
+  return raw.replace(/\/+$/, '');
 }
 
 const HOSTS = [
@@ -155,4 +179,4 @@ async function testModel(p, model) {
   }
 }
 
-module.exports = { detect, testModel, normalizeBaseUrl };
+module.exports = { detect, testModel, normalizeBaseUrl, checkBaseUrl };

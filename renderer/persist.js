@@ -108,12 +108,19 @@
     // 中间那截没动过的记录由主进程按长度从它手里那份里剪。
     let from = 0, base = 0, anchor = '', headLen = 0;
     if (c && k > 0) {
-      const cut = k < items.length ? offs[k] : headEnd + body.length;
+      // 纯追加（k === c.n）：复用区截止旧末项末尾，新增的分隔逗号必须留在 tail 里。
+      // 旧代码把新逗号算进复用区长度，主进程拿旧文本按这个偏移剪到的是 `]`，锚点必不匹配。
+      // 注意判断依据是旧条目数 c.n，不是新条目数 items.length（追加时 k = c.n < items.length）。
+      const appendOnly = k >= c.n;
+      const cut = appendOnly ? headEnd + reused.length : offs[k];
       if (cut >= headEnd && cut <= c.text.length + (headEnd - c.headEnd)) {
+        // 锚点必须从「上一份已提交文本」上取：纯追加时新文本在复用区末尾多了一个逗号，
+        // 从新文本切会和主进程手里的旧文本对不上。
+        const oldEnd = appendOnly ? c.itemsEnd : c.offs[k];
         from = cut;
         base = c.text.length;
         headLen = headEnd;
-        anchor = text.slice(Math.max(headEnd, cut - 64), cut);
+        anchor = c.text.slice(Math.max(c.headEnd, oldEnd - 64), oldEnd);
       }
     }
 
