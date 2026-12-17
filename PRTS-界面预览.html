@@ -191,6 +191,8 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .msg.user .msg-h .who { color: var(--bone-2); }
 .msg.user .bubble { background: var(--ink-2); border: 1px solid var(--line); padding: 10px 14px; white-space: pre-wrap; word-break: break-word;
   clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, 0 100%); }
+/* 单条超大文本分段：每段独立跳过视口外排版，滚动只排可见段（文本与复制内容不变） */
+.msg.user .bubble > .segb { display: block; content-visibility: auto; }
 .msg.user .files { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 
 .msg.ai .msg-h .who { color: var(--amber-ink); }
@@ -201,6 +203,10 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .md { line-height: 1.75; word-wrap: break-word; }
 .md > :first-child { margin-top: 0; }
 .md > :last-child { margin-bottom: 0; }
+.md > .md-seg { content-visibility: auto; }
+.md > .md-seg:first-child > :first-child { margin-top: 0; }
+.md > .md-seg:last-child > :last-child { margin-bottom: 0; }
+.md > .md-seg.mid > :last-child { margin-bottom: 0; }
 .md p { margin: 0 0 .8em; }
 .md p.ml { white-space: pre-wrap; }
 .md h1, .md h2, .md h3, .md h4 { margin: 1.2em 0 .5em; line-height: 1.35; font-weight: 700; }
@@ -576,6 +582,15 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .mp-head input { flex: 1; min-width: 0; background: transparent; border: 0; outline: 0; font-size: 13px; color: var(--bone); }
 .mp-count { font: 600 10.5px/1 var(--f-tech); letter-spacing: .12em; color: var(--bone-3); text-transform: uppercase; white-space: nowrap; }
 .mp-list { overflow-y: auto; padding: 4px 6px 10px; min-height: 0; }
+/* 模型很多时虚拟化：只挂视口附近的行，行高固定（与 app.js 的 MDL_ROW_* 一致） */
+.mp-list.vm { position: relative; }
+.mp-list.vm > .mp-gh, .mp-list.vm > .mp-item, .mp-list.vm > .mp-none {
+  position: absolute; left: 6px; right: 6px; box-sizing: border-box; margin: 0;
+}
+.mp-list.vm > .mp-gh { height: 32px; padding: 0 8px; }
+.mp-list.vm > .mp-item { height: 50px; opacity: 1; animation: none; }
+.mp-list.vm > .mp-none { height: 40px; padding: 0 12px 0 19px; display: flex; align-items: center; }
+.mp-vm-spacer { width: 1px; pointer-events: none; }
 .mp-group { margin-top: 6px; }
 .mp-gh { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; padding: 6px 8px; background: var(--pop-bg); }
 .mp-gh i { width: 3px; height: 11px; background: var(--amber); }
@@ -17513,8 +17528,182 @@ var LGSN = (() => {
       if (!d._txt) return;
       const text = d._txt.text;
       d._txt = null;
-      d.innerHTML = MD.render(text);
+      fillMd(d, text);
     });
+  }
+  // ---- 单条超大文本分段渲染 ----
+  // 100KB 级单条消息以前是一整块文本节点：每次进入视口都要把几千行一次排完（几十到上百毫秒）。
+  // 这里只在安全边界切块（Markdown 只在代码围栏/表格/列表/引用之外切，纯文本只在一个换行
+  // 之后切且下一行非空），每块套 content-visibility:auto + 估算高度，滚动时只排可见块。
+  // 文本内容一字不改：复制、搜索、选区、保存/恢复都仍用原始完整文本。
+  const SEG_MIN = 2400;
+  const MD_SEG_TARGET = 4200, MD_SEG_MAX = 8000;
+  const BUB_SEG_TARGET = 4000, BUB_SEG_MAX = 9000;
+  function guessReadFs() {
+    try {
+      const v = parseFloat(getComputedStyle(document.body).getPropertyValue('--read-fs'));
+      if (v > 0) return v;
+    } catch (_) {}
+    return 14;
+  }
+  function guessReadLh() {
+    try {
+      const v = parseFloat(getComputedStyle(document.body).getPropertyValue('--read-lh'));
+      if (v > 0) return v;
+    } catch (_) {}
+    return 1.72;
+  }
+  function segEst(text, fs, lh, width) {
+    const cpl = Math.max(8, Math.floor((width - 4) / fs));
+    let lines = 0;
+    const ls = String(text).split('\n');
+    for (let k = 0; k < ls.length; k++) {
+      const ln = ls[k];
+      let units = 0;
+      for (let i = 0; i < ln.length; i++) {
+        const c = ln.charCodeAt(i);
+        if (c >= 0x2e80) units += 1;
+        else if (c === 9) units += 2;
+        else units += 0.56;
+      }
+      lines += Math.max(1, Math.ceil(units / cpl));
+    }
+    return Math.max(24, Math.ceil(lines * lh));
+  }
+  function splitMdChunks(text) {
+    if (text.length < SEG_MIN) return null;
+    const lines = text.split('\n');
+    const n = lines.length;
+    if (n < 2) return null;
+    const starts = new Array(n);
+    let off = 0;
+    for (let i = 0; i < n; i++) { starts[i] = off; off += lines[i].length + 1; }
+    const isList = (l) => /^\s*([-*+]|\d+[.)])\s+/.test(l);
+    const isQuote = (l) => /^\s*>/.test(l);
+    const isHeading = (l) => /^#{1,6}\s+/.test(l);
+    const isHr = (l) => /^\s*([-*_])(\s*\1){2,}\s*$/.test(l);
+    const isTableSep = (l) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l);
+    const fenceLine = new Array(n).fill(false), inFenceAfter = new Array(n).fill(false);
+    let inFence = '';
+    for (let i = 0; i < n; i++) {
+      const line = lines[i], m = line.match(/^\s*(`{3,}|~{3,})/);
+      if (m) {
+        fenceLine[i] = true;
+        if (!inFence) inFence = m[1];
+        else if (line.trim().startsWith(inFence)) inFence = '';
+      } else if (inFence) fenceLine[i] = true;
+      inFenceAfter[i] = !!inFence;
+    }
+    const tbl = new Array(n).fill(false);
+    for (let i = 0; i + 1 < n; i++) {
+      if (!fenceLine[i] && lines[i].includes('|') && isTableSep(lines[i + 1])) {
+        tbl[i] = true; tbl[i + 1] = true;
+        let j = i + 2;
+        while (j < n && !fenceLine[j] && lines[j].includes('|') && lines[j].trim()) { tbl[j] = true; j++; }
+        i = j - 1;
+      }
+    }
+    const plain = (i) => {
+      const l = lines[i];
+      return !!l.trim() && !fenceLine[i] && !tbl[i] && !isList(l) && !isQuote(l) && !isHeading(l) && !isHr(l);
+    };
+    const cuts = [];
+    for (let i = 1; i < n; i++) {
+      const cur = lines[i], prev = lines[i - 1];
+      if (!cur.trim()) continue;
+      if (inFenceAfter[i - 1]) continue;
+      if (!prev.trim()) {
+        let p = i - 2;
+        while (p >= 0 && !lines[p].trim()) p--;
+        if (p < 0) continue;
+        const a = lines[p], b = cur;
+        if (isList(a) || isList(b) || isQuote(a) || isQuote(b)) continue;
+        if (/^\s+/.test(b)) continue;
+        cuts.push({ at: starts[i], mid: false });
+        continue;
+      }
+      if (tbl[i - 1] && tbl[i]) continue;
+      if (isList(prev) && isList(cur)) continue;
+      if (isQuote(prev) && isQuote(cur)) continue;
+      if (isList(prev) && /^\s+/.test(cur)) continue;
+      if (plain(i - 1) && plain(i)) { cuts.push({ at: starts[i], mid: true }); continue; }
+      if (isHeading(prev) || isHr(prev)) { cuts.push({ at: starts[i], mid: false }); continue; }
+      if (fenceLine[prev] && !fenceLine[i]) { cuts.push({ at: starts[i], mid: false }); continue; }
+      if (tbl[prev] && !tbl[i]) { cuts.push({ at: starts[i], mid: false }); continue; }
+      if ((isList(prev) || isQuote(prev) || plain(i - 1)) &&
+          (isHeading(cur) || isHr(cur) || fenceLine[i] || tbl[i] || (!isList(cur) && !isQuote(cur) && !/^\s+/.test(cur)))) {
+        cuts.push({ at: starts[i], mid: false });
+      }
+    }
+    if (!cuts.length) return null;
+    const out = [];
+    const len = text.length;
+    let start = 0, ci = 0, prev = null;
+    while (start < len) {
+      let chosen = null;
+      while (ci < cuts.length) {
+        const c = cuts[ci];
+        if (c.at <= start) { ci++; continue; }
+        const d = c.at - start;
+        if (d < MD_SEG_TARGET) { prev = c; ci++; continue; }
+        if (d <= MD_SEG_MAX) { chosen = c; ci++; }
+        else chosen = (prev && prev.at > start) ? prev : c;
+        if (chosen === c && d > MD_SEG_MAX) ci++;
+        break;
+      }
+      if (!chosen) break;
+      out.push({ text: text.slice(start, chosen.at), mid: chosen.mid });
+      start = chosen.at;
+      prev = null;
+    }
+    if (start < len) out.push({ text: text.slice(start), mid: false });
+    return out.length >= 2 ? out : null;
+  }
+  function splitUserChunks(text) {
+    if (text.length < SEG_MIN) return null;
+    const out = [];
+    const len = text.length;
+    let start = 0;
+    while (len - start > BUB_SEG_MAX) {
+      let cut = -1;
+      for (let i = Math.min(len - 2, start + BUB_SEG_MAX); i >= start + BUB_SEG_TARGET; i--) {
+        if (text.charCodeAt(i) === 10 && text.charCodeAt(i + 1) !== 10) { cut = i; break; }
+      }
+      if (cut < 0) break;
+      out.push({ text: text.slice(start, cut), mid: false });
+      start = cut + 1;
+    }
+    if (start < len) out.push({ text: text.slice(start), mid: false });
+    return out.length >= 2 ? out : null;
+  }
+  function fillMd(d, text) {
+    const chunks = splitMdChunks(text);
+    if (!chunks) { d.classList.remove('seg'); d.innerHTML = MD.render(text); return; }
+    const fs = guessReadFs(), lh = fs * guessReadLh();
+    d.classList.add('seg');
+    let html = '';
+    for (const c of chunks) {
+      const seh = segEst(c.text, fs, lh, 840);
+      html += '<div class="md-seg' + (c.mid ? ' mid' : '') + '" style="contain-intrinsic-size:auto ' + seh + 'px">' +
+        MD.render(c.text) + '</div>';
+    }
+    d.innerHTML = html;
+  }
+  function fillUserBubble(b, text) {
+    const chunks = splitUserChunks(text);
+    if (!chunks) { b.textContent = text; return; }
+    const fs = guessReadFs(), lh = fs * guessReadLh();
+    const feed = $('feed');
+    const avail = feed && feed.clientWidth ? feed.clientWidth - 40 : 660;
+    const bw = Math.max(220, Math.min(660, avail) - 30);
+    b.classList.add('seg');
+    let html = '';
+    for (const c of chunks) {
+      html += '<div class="segb" style="contain-intrinsic-size:auto ' + segEst(c.text, fs, lh, bw) + 'px"></div>';
+    }
+    b.innerHTML = html;
+    const kids = b.children;
+    for (let i = 0; i < kids.length && i < chunks.length; i++) kids[i].textContent = chunks[i].text;
   }
   // 一个内容块画成什么节点；renderItem 和流式增量更新共用。
   function renderBlock(b, last, live) {
@@ -17523,7 +17712,7 @@ var LGSN = (() => {
       const d = document.createElement('div');
       d.className = 'md' + (last ? ' cursor' : '');
       if (live) setupLiveText(d, b.text);
-      else d.innerHTML = MD.render(b.text);
+      else fillMd(d, b.text);
       return d;
     }
     if (b.type === 'thinking') {
@@ -17678,7 +17867,7 @@ var LGSN = (() => {
       el.innerHTML = '<div class="msg-h"><span class="who">博士</span><span class="who-en">Doctor</span>' + msgActs(['edit', 'copy']) + '<span class="ts">' + fmtTime(item.ts) + '</span></div>' +
         '<div class="bubble"></div>';
       bindActs(el, { copy: () => item.text || '', edit: () => editAgain(item) });
-      el.querySelector('.bubble').textContent = item.text || '';
+      fillUserBubble(el.querySelector('.bubble'), item.text || '');
       if (item.files && item.files.length) {
         const f = document.createElement('div');
         f.className = 'files';
@@ -20789,6 +20978,8 @@ var LGSN = (() => {
     toast('推理强度：' + meta[1]);
   }
   let popItems = [], popIdx = 0, popHotEl = null, mdlLastSig = '';
+  let popTotal = 0, popRowOf = [], mdlVm = null;
+  const MDL_VM_MIN = 60, MDL_ROW_ITEM = 50, MDL_ROW_GH = 32, MDL_ROW_NONE = 40, MDL_VM_BUF = 400;
   const modelIdxCache = { src: null, list: [] };
   function modelIndex() {
     const provs = state.config.providers || [];
@@ -21105,12 +21296,79 @@ var LGSN = (() => {
     $('modelBtn').setAttribute('aria-expanded', 'false');
     $('mdlWrap').classList.remove('open');
   }
+  function mdlRowHtml(r, cur) {
+    if (r.t === 'gh') {
+      return '<div class="mp-gh" style="top:' + r.top + 'px"><i></i><b>' + esc(r.name) + '</b><span>' + esc(r.sub) + '</span></div>';
+    }
+    if (r.t === 'none') return '<div class="mp-none" style="top:' + r.top + 'px">' + r.text + '</div>';
+    return '<button type="button" class="mp-item' + (cur && cur.p.id === r.pid && cur.id === r.mid ? ' cur' : '') +
+      '" style="--c:' + esc(r.fam.color) + ';top:' + r.top + 'px" data-pi="' + r.pi + '" title="' + esc(r.title) + '">' +
+      '<i class="mp-fam"></i><span class="mp-n">' + esc(r.disp) + '</span><span class="mp-id">' + esc(r.mid) + '</span>' +
+      '<span class="mp-tag ' + (r.native ? 'nat' : 'rel') + '">' + (r.native ? '原生' : '需中转转换') + '</span></button>';
+  }
+  function makeMdlRow(r, cur) {
+    const t = document.createElement('div');
+    t.innerHTML = mdlRowHtml(r, cur);
+    return t.firstElementChild;
+  }
+  // 虚拟列表：只挂视口上下缓冲范围内的行，其余用 spacer 占位；键盘导航仍按完整结果走。
+  function mountModelVm(force) {
+    const vm = mdlVm;
+    if (!vm) return;
+    const list = $('modelList');
+    const st = list.scrollTop, vh = list.clientHeight || 400;
+    const lo = st - MDL_VM_BUF, hi = st + vh + MDL_VM_BUF;
+    let l = 0, r = vm.rows.length;
+    while (l < r) { const m = (l + r) >> 1; if (vm.rows[m].top + vm.rows[m].h <= lo) l = m + 1; else r = m; }
+    const start = l;
+    let e = start;
+    while (e < vm.rows.length && vm.rows[e].top < hi) e++;
+    const end = e - 1;
+    if (end < start) {
+      for (const [, el] of vm.mounted) el.remove();
+      vm.mounted.clear();
+      vm.start = -1; vm.end = -2;
+      return;
+    }
+    if (!force && start === vm.start && end === vm.end) return;
+    for (const [idx, el] of vm.mounted) {
+      if (idx < start || idx > end) { el.remove(); vm.mounted.delete(idx); }
+    }
+    let cursor = vm.spacer.nextSibling;
+    for (let i = start; i <= end; i++) {
+      let el = vm.mounted.get(i);
+      if (!el) { el = makeMdlRow(vm.rows[i], vm.cur); vm.mounted.set(i, el); }
+      if (el !== cursor) list.insertBefore(el, cursor);
+      else cursor = cursor.nextSibling;
+    }
+    vm.start = start; vm.end = end;
+    const ri = popRowOf[popIdx];
+    const hot = ri != null ? (vm.mounted.get(ri) || null) : null;
+    if (popHotEl && popHotEl !== hot) popHotEl.classList.remove('hot');
+    if (hot) hot.classList.add('hot');
+    popHotEl = hot;
+  }
+  function ensureVmPopRow() {
+    const vm = mdlVm;
+    if (!vm) return;
+    const ri = popRowOf[popIdx];
+    if (ri == null) return;
+    const list = $('modelList');
+    const row = vm.rows[ri];
+    const vh = list.clientHeight || 400;
+    const st = list.scrollTop;
+    if (row.top < st) list.scrollTop = Math.max(0, row.top - 4);
+    else if (row.top + row.h > st + vh) list.scrollTop = Math.min(Math.max(0, vm.totalH - vh), row.top + row.h - vh + 4);
+    else if (vm.mounted.get(ri)) return;
+    mountModelVm(true);
+  }
   function renderModelList(force) {
     const q = $('modelSearch').value.trim().toLowerCase();
     const cur = currentSel();
     const list = $('modelList');
     const groups = [];
     const keys = [];
+    let countAll = 0;
     for (const g of modelIndex()) {
       const matched = !q ? g.models : g.models.filter((m) => m.idL.includes(q) || m.dispL.includes(q) || g.nameL.includes(q));
       if (!g.hasModels) {
@@ -21119,25 +21377,60 @@ var LGSN = (() => {
       } else if (matched.length) {
         groups.push({ g, matched });
         keys.push(g.name + ':' + matched.map((m) => m.id).join(','));
+        countAll += matched.length;
       }
     }
     const sig = q + '\u0001' + (cur ? cur.p.id + '/' + cur.id : '') + '\u0001' + keys.join('\u0002');
     if (!force && sig === mdlLastSig) { return; }
     mdlLastSig = sig;
     // 一次拼成 HTML 再交给解析器：500 条模型逐条 createElement + 绑监听要 100ms+
-    // （正好卡在搜索框输入上），拼串 + 事件委托后同步开销降到十几毫秒。
+    // （正好卡在搜索框输入上）。模型很多时再叠一层虚拟列表：只挂视口附近的条目，
+    // 行高固定、spacer 撑出总高，搜索/键盘导航仍在完整结果上进行。
     bindModelListOnce();
     popItems = [];
     popMeta = [];
     popHotEl = null;
-    let total = 0;
+    popTotal = 0;
+    popRowOf = [];
+    mdlVm = null;
+    list.classList.remove('vm');
+    const useVm = countAll > MDL_VM_MIN;
+    const rows = [];
+    let top = 4;
+    let total = 0, curPi = -1;
     let html = '';
+    const noneText = (p) => (p.error ? '侦测失败，可在「管理 API」里手动添加模型' : '尚未获取模型，点下方「重新侦测」');
     for (const grp of groups) {
       const p = grp.g.p;
-      html += '<div class="mp-group"><div class="mp-gh"><i></i><b>' + esc(p.name) + '</b><span>' +
-        esc((p.vendor || '') + '　' + (p.models || []).length + ' 个') + '</span></div>';
+      const sub = (p.vendor || '') + '　' + (p.models || []).length + ' 个';
+      if (!useVm) {
+        html += '<div class="mp-group"><div class="mp-gh"><i></i><b>' + esc(p.name) + '</b><span>' +
+          esc(sub) + '</span></div>';
+        if (!grp.g.hasModels) {
+          html += '<div class="mp-none">' + noneText(p) + '</div></div>';
+          continue;
+        }
+        for (const entry of grp.matched) {
+          const m = entry.m;
+          const idxNow = total++;
+          const fam = MDL.family(m.id);
+          const native = MDL.compat(m.id) === 'native';
+          const title = fam.name + '  ' + entry.id + (native ? '' : String.fromCharCode(10) + 'PRTS 内核使用 Claude 协议，非 Claude 模型需要中转支持 Claude 格式转换');
+          if (cur && cur.p.id === p.id && cur.id === m.id) curPi = idxNow;
+          html += '<button type="button" class="mp-item' + (cur && cur.p.id === p.id && cur.id === m.id ? ' cur' : '') +
+            '" style="--c:' + esc(fam.color) + '" data-pi="' + idxNow + '" title="' + esc(title) + '">' +
+            '<i class="mp-fam"></i><span class="mp-n">' + esc(entry.disp) + '</span><span class="mp-id">' + esc(entry.id) + '</span>' +
+            '<span class="mp-tag ' + (native ? 'nat' : 'rel') + '">' + (native ? '原生' : '需中转转换') + '</span></button>';
+          popMeta.push({ p, m, entry });
+        }
+        html += '</div>';
+        continue;
+      }
+      rows.push({ t: 'gh', top, h: MDL_ROW_GH, name: p.name || '', sub });
+      top += MDL_ROW_GH;
       if (!grp.g.hasModels) {
-        html += '<div class="mp-none">' + (p.error ? '侦测失败，可在「管理 API」里手动添加模型' : '尚未获取模型，点下方「重新侦测」') + '</div></div>';
+        rows.push({ t: 'none', top, h: MDL_ROW_NONE, text: noneText(p) });
+        top += MDL_ROW_NONE;
         continue;
       }
       for (const entry of grp.matched) {
@@ -21146,19 +21439,35 @@ var LGSN = (() => {
         const fam = MDL.family(m.id);
         const native = MDL.compat(m.id) === 'native';
         const title = fam.name + '  ' + entry.id + (native ? '' : String.fromCharCode(10) + 'PRTS 内核使用 Claude 协议，非 Claude 模型需要中转支持 Claude 格式转换');
-        html += '<button type="button" class="mp-item' + (cur && cur.p.id === p.id && cur.id === m.id ? ' cur' : '') +
-          '" style="--c:' + esc(fam.color) + '" data-pi="' + idxNow + '" title="' + esc(title) + '">' +
-          '<i class="mp-fam"></i><span class="mp-n">' + esc(entry.disp) + '</span><span class="mp-id">' + esc(entry.id) + '</span>' +
-          '<span class="mp-tag ' + (native ? 'nat' : 'rel') + '">' + (native ? '原生' : '需中转转换') + '</span></button>';
-        popMeta.push({ p, m });
+        if (cur && cur.p.id === p.id && cur.id === m.id) curPi = idxNow;
+        const ri = rows.length;
+        rows.push({ t: 'item', top, h: MDL_ROW_ITEM, pi: idxNow, pid: p.id, mid: m.id, disp: entry.disp, fam, native, title });
+        popRowOf[idxNow] = ri;
+        popMeta.push({ p, m, entry });
+        top += MDL_ROW_ITEM;
       }
-      html += '</div>';
     }
-    list.innerHTML = html;
-    if (total) popItems = Array.from(list.querySelectorAll('.mp-item'));
+    popTotal = total;
     $('modelCount').textContent = total + ' 个模型';
-    popIdx = Math.max(0, popItems.findIndex((x) => x.classList.contains('cur')));
-    markPop(true);
+    popIdx = curPi >= 0 ? curPi : 0;
+    if (useVm && rows.length) {
+      list.classList.add('vm');
+      const vm = { rows, totalH: top + 10, start: -1, end: -2, mounted: new Map(), spacer: null, cur };
+      mdlVm = vm;
+      list.innerHTML = '';
+      const sp = document.createElement('div');
+      sp.className = 'mp-vm-spacer';
+      sp.style.height = vm.totalH + 'px';
+      sp.setAttribute('aria-hidden', 'true');
+      list.appendChild(sp);
+      vm.spacer = sp;
+      mountModelVm(true);
+      markPop(true);
+    } else {
+      list.innerHTML = html;
+      if (total) popItems = Array.from(list.querySelectorAll('.mp-item'));
+      markPop(true);
+    }
   }
   let mdlBound = false;
   let popMeta = [];
@@ -21180,8 +21489,19 @@ var LGSN = (() => {
       popIdx = idx;
       markPop();
     });
+    list.addEventListener('scroll', () => { if (mdlVm) mountModelVm(false); }, { passive: true });
   }
   function markPop(scroll) {
+    const vm = mdlVm;
+    if (vm) {
+      if (scroll) ensureVmPopRow();
+      const ri = popRowOf[popIdx];
+      const next = (ri != null && vm.mounted.get(ri)) || null;
+      if (popHotEl && popHotEl !== next) popHotEl.classList.remove('hot');
+      if (next && next !== popHotEl) next.classList.add('hot');
+      popHotEl = next;
+      return;
+    }
     const next = popItems[popIdx] || null;
     if (popHotEl && popHotEl !== next) popHotEl.classList.remove('hot');
     if (next && next !== popHotEl) next.classList.add('hot');
@@ -22460,9 +22780,9 @@ var LGSN = (() => {
     $('modelSearch').addEventListener('input', (e) => { if (mdlComposing || (e && e.isComposing)) return; renderModelList(); });
     $('modelSearch').addEventListener('keydown', (e) => {
       if (e.isComposing || mdlComposing) return;
-      if (e.key === 'ArrowDown') { e.preventDefault(); popIdx = Math.min(popItems.length - 1, popIdx + 1); markPop(true); }
+      if (e.key === 'ArrowDown') { e.preventDefault(); if (popTotal > 0) popIdx = Math.min(popTotal - 1, popIdx + 1); markPop(true); }
       else if (e.key === 'ArrowUp') { e.preventDefault(); popIdx = Math.max(0, popIdx - 1); markPop(true); }
-      else if (e.key === 'Enter') { e.preventDefault(); if (popItems[popIdx]) popItems[popIdx].click(); }
+      else if (e.key === 'Enter') { e.preventDefault(); const ref = popMeta[popIdx]; if (ref) pickModel(ref.p.id, ref.m.id); }
       else if (e.key === 'Escape') { e.preventDefault(); closeModelPop(); $('input').focus(); }
       else if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
         e.preventDefault();
