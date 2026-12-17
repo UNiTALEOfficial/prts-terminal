@@ -151,6 +151,10 @@ function writeJson(file, data) {
 }
 
 let warnedPlainKey = false;
+// 更新器/主进程启动早期只读取不含密钥的简单开关，避免 app.ready 前触碰 safeStorage。
+function getGpuCompat() {
+  try { return readConfigFile().raw.gpuCompat === true; } catch { return false; }
+}
 function encryptionAvailable() {
   try { return !!(safeStorage && typeof safeStorage.isEncryptionAvailable === 'function' && safeStorage.isEncryptionAvailable()); }
   catch { return false; }
@@ -1188,6 +1192,7 @@ async function confirmZone(opts) {
 
 module.exports = {
   DEFAULT_APPEND,
+  getGpuCompat,
   resolveRun, providerWithSecret, getPublicConfig, setConfig, recoverConfig,
   upsertProvider, removeProvider, setProviderDetect,
   normalizeBaseUrl, checkBaseUrl, baseUrlChanged,

@@ -15,7 +15,7 @@ const { decideClose } = require('./closepolicy');
 // 以前无条件启用 ignore-gpu-blocklist / force_high_performance_gpu，在部分核显或
 // 双显卡机器上反而会触发驱动不稳定；默认跟随 Chromium 自己的判断。
 let GPU_COMPAT = false;
-try { GPU_COMPAT = store.getPublicConfig().gpuCompat === true; } catch { GPU_COMPAT = false; }
+try { GPU_COMPAT = store.getGpuCompat(); } catch { GPU_COMPAT = false; }
 if (GPU_COMPAT) {
   app.commandLine.appendSwitch('ignore-gpu-blocklist');
   app.commandLine.appendSwitch('enable-gpu-rasterization');
