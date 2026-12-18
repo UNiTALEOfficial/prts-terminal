@@ -1,0 +1,243 @@
+/* PRTS 4.2.39 · 玻璃表面。让玻璃集中在可操作的区域。
+   不增加 backdrop-filter、逐消息投影、逐帧脚本或常驻动画。 */
+
+/* 三种材质都使用深色标题带。状态随底色取色，保持错误与等待的辨识度。 */
+body.ark-ui .composer .cmp-head,
+body.ark-ui .stage-head {
+  --strip-text: #f1f1f4;
+  --strip-edge: rgba(245,247,255,.26);
+  --strip-accent: color-mix(in srgb, var(--amber) 52%, white);
+}
+body.ark-ui .cmp-head .cmp-hint,
+body.ark-ui .composer #saveState { color: #c4c6ce; opacity: 1; }
+body.ark-ui .composer #saveState:not(.fail) { min-width: auto; }
+body.ark-ui .composer #runPhase {
+  color: var(--strip-text); border-color: var(--strip-edge); opacity: 1;
+  padding: 4px 8px; background: rgb(255 255 255 / 5%);
+}
+body.ark-ui .composer #runPhase.ok {
+  color: #9ce7c1; background: rgb(85 218 155 / 9%); border-color: rgb(115 232 175 / 28%);
+}
+body.ark-ui .composer #runPhase.busy,
+body.ark-ui .composer #saveState.busy { color: var(--strip-accent); }
+body.ark-ui .composer #runPhase:is(.wait,.warn),
+body.ark-ui .composer #saveState.fail { color: #ffaaa2; border-color: #fa8d80; }
+body.ark-ui :is(.cmp-head #cmpExpand, .stage-head #hudToggle) {
+  color: var(--strip-text); border: 1px solid var(--strip-edge);
+  background: rgb(255 255 255 / 7%);
+}
+body.ark-ui :is(.cmp-head #cmpExpand, .stage-head #hudToggle):is(:hover,[aria-expanded="true"]) {
+  color: var(--strip-accent); border-color: currentColor;
+  background: rgb(255 255 255 / 12%);
+}
+body.ark-ui :is(.cmp-head button,.stage-head button):focus-visible {
+  outline: 2px solid white; outline-offset: 1px;
+}
+
+/* 两档玻璃共享光源。平面模式保留原来的直角、裁切和实色。 */
+body.ark-ui:is([data-glass="liquid"],[data-glass="fluid"]) {
+  --art-radius: 16px;
+  --art-edge: rgb(233 240 255 / 22%);
+  --art-hi: rgb(255 255 255 / 24%);
+  --art-lo: rgb(0 0 0 / 29%);
+  --art-glaze: linear-gradient(155deg, rgb(255 255 255 / 13%), transparent 51%, rgb(208 223 255 / 5%));
+  --art-tint: rgb(35 38 49 / 62%);
+  --art-shadow: 0 14px 32px -13px rgb(0 0 0 / 72%);
+  --art-inset: inset 0 1px var(--art-hi), inset 0 -1px var(--art-lo);
+  --art-control: 11px;
+  --art-height: 42px;
+
+  &[data-glass="liquid"] { --art-radius: 21px; --art-control: 15px; }
+  &[data-theme="light"] {
+    --art-edge: rgb(63 61 54 / 20%);
+    --art-hi: rgb(255 255 255 / 94%);
+    --art-lo: rgb(45 33 12 / 10%);
+    --art-glaze: linear-gradient(155deg, rgb(255 255 255 / 86%), transparent 58%, rgb(255 250 241 / 30%));
+    --art-tint: rgb(241 239 234 / 72%);
+    --art-shadow: 0 15px 35px -15px rgb(49 39 22 / 38%);
+  }
+
+  /* 给正文留出干净的阅读面，保留周边刻度。 */
+  & .crt::before { opacity: .085; }
+  &[data-theme="light"] .crt::before { opacity: .045; }
+  & .crt::after { opacity: .58; }
+  & .v-deco { opacity: .5; }
+  & .vd-dots::before { opacity: .075; }
+  & .vd-reticle { opacity: .1; }
+  & .shell > .stage > .stage-holo { opacity: .28; }
+  &[data-theme="light"] .shell .feed { background-image: none; }
+  & .shell .stage-head :is(.sh-t,.sh-load) b { color: #b4b4ba; white-space: nowrap; }
+  & .titlebar .tb-brand { white-space: nowrap; }
+  @media (max-width: 1320px) {
+    & .titlebar .tb-cn, & .stage-head .sh-cur { display: none; }
+    & .titlebar .tb-brand { gap: 8px; padding-inline: 14px 27px; }
+  }
+
+  /* 检索与当前作战。只改内侧描边，不改变虚拟列表的行高。 */
+  & .shell .sidebar .op-search {
+    margin: 3px 10px 10px; padding: 0 12px; height: 34px;
+    background: linear-gradient(120deg, rgb(255 255 255 / 6%), transparent), rgb(8 10 16 / 36%);
+    border: 1px solid rgb(255 255 255 / 18%); border-radius: 17px !important;
+    box-shadow: inset 0 1px 3px rgb(0 0 0 / 16%) !important;
+    color: #d6d6db;
+  }
+  & .shell .sidebar .op-search input::placeholder { color: #c0bfc2; opacity: 1; }
+  & .shell .sidebar .op-search:focus-within { border-color: var(--amber-ink); }
+  & .shell .sidebar .op-list .op-item.active {
+    --selection: .21;
+    background: linear-gradient(107deg,rgba(var(--amber-rgb),var(--selection)),rgba(var(--amber-rgb),.045) 92%),
+      linear-gradient(163deg, rgb(255 255 255 / 6%),transparent 50%), rgb(13 15 20 / 55%) !important;
+    box-shadow: inset 3px 0 var(--amber), inset 0 1px rgb(255 255 255 / 12%),
+      inset 0 -1px rgba(var(--amber-rgb),.18) !important;
+    border-left: 0 !important; border-radius: 0 12px 12px 0 !important;
+  }
+  & .shell .sidebar .op-list .op-item.active:hover { --selection: .29; }
+  & .shell .sidebar .op-list .op-item.active .t { color: #faf8f4; }
+  & .shell .sidebar .op-list .op-item.active :is(.more,.when,.zone-tag) { color: #dbd9d3; opacity: 1; }
+  & .shell .sidebar .op-list .op-item.active .code { color: color-mix(in srgb,var(--amber) 60%,#fff) !important; }
+  &[data-scheme="mono"] .shell .sidebar .op-list .op-item.active .code { color: white !important; }
+
+  /* 指令台。层次来自固定的边缘高光，输入和流式输出时不旋转描边。 */
+  & .shell .stage .composer {
+    clip-path: none; border-radius: var(--art-radius) !important;
+    border-color: var(--art-edge) !important;
+    box-shadow: var(--art-inset),var(--art-shadow) !important;
+  }
+  & .shell .stage .composer:is(:focus-within,.expanded,.busy) {
+    border-color: rgba(var(--amber-rgb),.78) !important;
+    box-shadow: var(--art-inset),0 0 0 2px rgba(var(--amber-rgb),.13),var(--art-shadow) !important;
+  }
+  & .shell .stage .composer.drag { border-color: var(--cyan-ink) !important; }
+  & .composer::after, & .composer > :is(.brk,.cmp-brk) { display: none !important; animation: none !important; }
+  & .composer .cmp-head {
+    border-radius: calc(var(--art-radius) - 1px) calc(var(--art-radius) - 1px) 0 0 !important;
+    background: linear-gradient(105deg, rgba(var(--amber-rgb),.13),transparent 34%),
+      linear-gradient(175deg,#2b2e37,#14151b 75%);
+    box-shadow: inset 0 1px rgb(255 255 255 / 18%) !important;
+  }
+  & .composer .cmp-label b {
+    clip-path: none; background: transparent; padding: 0 7px 0 2px;
+    font-size: 13px; color: #faf8f4;
+  }
+  & .composer .cmp-label small { color: #bdc0ca; }
+  & .composer .cmp-head-r { gap: 12px; }
+  & .composer :is(#runPhase,#cmpExpand,.ss-retry,.ss-reason), & .stage-head #hudToggle {
+    border-radius: 999px !important;
+  }
+  & .composer #cmpExpand { padding-inline: 12px; }
+  & .shell .composer textarea::placeholder { color: var(--bone-2); opacity: .84; }
+  & .shell .composer .cmp-bar {
+    container: actions / inline-size;
+    gap: 8px; padding: 8px 10px 10px;
+    background: linear-gradient(178deg,rgb(136 145 165 / 7%),transparent 70%);
+    border-radius: 0 0 var(--art-radius) var(--art-radius);
+  }
+  & .cmp-bar :is(#zoneBtn,#modelBtn,#attachBtn,.perm-select,#sendBtn,#stopBtn) {
+    min-height: var(--art-height); border-radius: var(--art-control) !important;
+    clip-path: none !important;
+  }
+  /* 以实际可用宽度收缩文件夹和模型名。两侧栏折叠时不再按窗宽猜测。 */
+  & .cmp-bar .zone-wrap { min-width: 122px; }
+  & .cmp-bar .mdl-wrap { min-width: 148px; }
+  & .cmp-bar #modelBtn { width: 100%; min-width: 0; }
+  @container actions (max-width: 790px) {
+    & .cmp-bar #attachBtn span, & .cmp-bar .perm-select > span,
+    & .cmp-bar :is(#sendBtn,#stopBtn) small { display: none; }
+    & .cmp-bar #attachBtn { padding-inline: 9px; }
+    & .cmp-bar :is(#sendBtn,#stopBtn) { padding-inline: 12px; gap: 6px; }
+    & .cmp-bar #modelBtn { max-width: 215px; gap: 6px; }
+    & .cmp-bar #zoneBtn { max-width: 185px; gap: 5px; }
+  }
+  @container actions (max-width: 620px) {
+    & .cmp-bar .grow { display: none; }
+    & .cmp-bar .mdl-wrap { flex: 1 1 155px; min-width: 125px; }
+    & .cmp-bar .zone-wrap { flex: 1 1 130px; min-width: 106px; }
+    & .cmp-bar #zoneBtn .zb-ico { display: none; }
+    & .cmp-bar :is(#zoneBtn,#modelBtn) { padding-inline: 7px; }
+    & .cmp-bar .perm-select { padding-inline: 3px; }
+  }
+  & .cmp-bar :is(#zoneBtn,#modelBtn,#attachBtn,.perm-select) {
+    background: var(--art-glaze),var(--art-tint) !important;
+    border: 1px solid var(--art-edge) !important;
+    box-shadow: var(--art-inset) !important;
+    color: var(--bone);
+  }
+  & .cmp-bar :is(#zoneBtn,#modelBtn,#attachBtn):is(:enabled:hover,[aria-expanded="true"]),
+  & .cmp-bar .perm-select:focus-within {
+    border-color: var(--amber-ink) !important;
+    box-shadow: var(--art-inset),inset 0 0 0 40px rgba(var(--amber-rgb),.08) !important;
+  }
+  & .cmp-bar .perm-select { padding: 0 7px 0 10px; gap: 4px; color: var(--bone-2); }
+  & .cmp-bar #permMode {
+    color: var(--bone); border: 1px solid transparent !important;
+    border-radius: 7px !important; background: transparent !important; min-height: 28px;
+  }
+  & .cmp-bar #permMode option { background: var(--ink-1); color: var(--bone); }
+  & .cmp-bar #permMode.danger { color: var(--danger-ink); border-color: currentColor !important; }
+  & .cmp-bar #sendBtn {
+    background: linear-gradient(150deg,rgb(255 255 255 / 36%),transparent 48%,rgb(255 255 255 / 13%)),var(--amber) !important;
+    border: 1px solid rgb(255 255 255 / 42%) !important;
+    box-shadow: inset 0 1px rgb(255 255 255 / 55%),inset 0 -2px rgb(0 0 0 / 12%),
+      0 6px 15px -7px rgba(var(--amber-rgb),.66) !important;
+  }
+  & .cmp-bar #sendBtn:enabled:hover { filter: brightness(1.06); }
+  &[data-scheme="crimson"] .cmp-bar #sendBtn,
+  &[data-scheme="abyss"][data-theme="light"] .cmp-bar #sendBtn {
+    background: linear-gradient(145deg,rgba(var(--amber-rgb),.18),transparent 55%),
+      color-mix(in srgb,var(--amber) 74%,black) !important;
+    color: white;
+  }
+  & .cmp-bar #sendBtn small { opacity: .82; }
+  & .cmp-bar :is(button,select):focus-visible { outline: 2px solid var(--bone); outline-offset: 2px; }
+  & .cmp-bar #sendBtn::after { animation: none !important; display: none !important; }
+  & .cmp-bar #sendBtn:hover svg { animation: none !important; }
+  & .tool { border-radius: 8px; }
+  & .tool > summary { min-height: 36px; }
+  & .tool .t-detail pre { border-radius: 6px; }
+
+  /* WebGL 接管后让出宿主背景和边框，回退时由 CSS 画玻璃边。 */
+  & :is(.mdl-pop,.op-menu,.layer .dialog):not([data-glass-ready]) {
+    border-radius: var(--art-radius) !important;
+    border-color: var(--art-edge) !important;
+    box-shadow: var(--art-inset),var(--art-shadow) !important;
+  }
+  & .mdl-pop:not([data-glass-ready]) { overflow: hidden; }
+  & .mdl-pop :is(.mp-head,.zp-head) { border-radius: inherit; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+  & .mdl-pop :is(.mp-head,.zp-head) {
+    background: linear-gradient(110deg,#2a2c34,#121319 72%);
+  }
+  & .mdl-pop .mp-head input::placeholder, & .mdl-pop .mp-count { color: #c3c4cc; }
+  & .mdl-pop .mpe-seg {
+    border-radius: 12px; background: rgb(12 14 20 / 90%);
+    box-shadow: inset 0 1px 3px rgb(0 0 0 / 28%);
+  }
+  & .mdl-pop .mpe-seg button { border-radius: 9px; }
+  & .mdl-pop .mpe-seg button:not(.on) { color: #cacbd0; background: transparent; }
+  & .mdl-pop .mpe-seg button:not(.on):hover { background: rgb(255 255 255 / 12%); color: white; }
+  & .mdl-pop .mpe-seg button.on {
+    color: #14151a; background: linear-gradient(160deg,white,#e3e2df);
+    box-shadow: inset 0 1px white,0 1px 3px #08090c;
+  }
+  & .mdl-pop .mp-item { border-radius: 9px; }
+  & .mdl-pop .mp-item.hot { background: rgba(var(--amber-rgb),.14); }
+  & .shell .empty-chips .chip {
+    background: var(--art-glaze),var(--art-tint);
+    color: var(--bone); border: 1px solid var(--art-edge);
+    border-radius: 999px; box-shadow: var(--art-inset) !important;
+  }
+  & .shell .empty-chips .chip:is(:hover,:focus-visible) {
+    border-color: var(--amber-ink); box-shadow: var(--art-inset),inset 0 0 0 56px rgba(var(--amber-rgb),.10) !important;
+  }
+  &[data-glass="fluid"] :is(.dialog,.op-menu) { border-top-color: var(--amber) !important; }
+
+  @media (max-height: 720px) {
+    & { --art-height: 36px; }
+    & .shell .composer .cmp-bar { padding-block: 6px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    & .shell .composer, & .composer :is(button,select), & .sidebar .op-item, & .stage-head #hudToggle,
+    & :is(.mdl-pop,.op-menu,.layer .dialog) { animation: none !important; transition: none !important; }
+    & .composer button:is(:hover,:active), & .sidebar .op-item:is(:hover,:active),
+    & .shell .empty-chips .chip { transform: none !important; transition: none !important; }
+  }
+}
