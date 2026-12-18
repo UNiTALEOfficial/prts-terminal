@@ -7765,6 +7765,184 @@ body.ark-ui:is([data-glass="liquid"],[data-glass="fluid"]) {
   }
 }
 
+/* PRTS 4.2.40 · 科技感升格
+   静态网格、刻度和电路边角都用伪元素完成，避免增加 DOM、逐帧绘制或大面积滤镜。 */
+
+:root {
+  --tech-cyan: #82d7eb;
+  --tech-cyan-rgb: 130,215,235;
+  --tech-violet: #7b73d6;
+  --tech-grid: rgba(130,215,235,.055);
+  --tech-grid-hot: rgba(240,161,42,.16);
+}
+
+/* 舰体底板。网格只放在内容面，保留玻璃与 CRT 的纵深。 */
+body.ark-ui .shell {
+  background:
+    linear-gradient(90deg, transparent 0 24px, rgba(var(--tech-cyan-rgb),.09) 24px 25px, transparent 25px 100%),
+    linear-gradient(0deg, transparent 0 24px, rgba(var(--tech-cyan-rgb),.055) 24px 25px, transparent 25px 100%),
+    var(--ink-0);
+  background-size: 96px 96px, 96px 96px, auto;
+  background-position: 0 0, 0 0, 0 0;
+}
+body.ark-ui .stage {
+  isolation: isolate;
+  background-image:
+    linear-gradient(90deg, transparent 0 31px, var(--tech-grid) 31px 32px, transparent 32px 100%),
+    linear-gradient(0deg, transparent 0 31px, var(--tech-grid) 31px 32px, transparent 32px 100%),
+    radial-gradient(circle at 72% 20%, rgba(var(--tech-cyan-rgb),.07), transparent 36%);
+  background-size: 128px 128px, 128px 128px, auto;
+}
+body.ark-ui[data-theme="light"] .shell,
+body.ark-ui[data-theme="light"] .stage { background-blend-mode: multiply; }
+
+/* 标题栏像一条有输入输出的链路。 */
+body.ark-ui .titlebar { position: relative; overflow: hidden; }
+body.ark-ui .titlebar::after {
+  content: ""; position: absolute; z-index: 3; left: 0; right: 0; bottom: 0; height: 1px;
+  background: linear-gradient(90deg, var(--amber) 0 18%, transparent 18% 36%, var(--tech-cyan) 36% 47%, transparent 47% 100%);
+  opacity: .7; pointer-events: none;
+}
+body.ark-ui .tb-status { position: relative; padding: 0 12px; }
+body.ark-ui .tb-status::before {
+  content: "UPLINK"; position: absolute; left: -1px; top: -13px;
+  font: 700 8px/1 var(--f-tech); letter-spacing: .18em; color: var(--tech-cyan); opacity: .75;
+}
+body.ark-ui .tb-tele {
+  border-left: 1px solid rgba(var(--tech-cyan-rgb),.35);
+  border-right: 1px solid rgba(var(--tech-cyan-rgb),.18);
+  padding: 0 11px; background: linear-gradient(90deg, rgba(var(--tech-cyan-rgb),.07), transparent);
+}
+body.ark-ui .tb-tele u { text-decoration: none; color: var(--tech-cyan); }
+body.ark-ui .tb-side-btn { border-left-color: rgba(var(--tech-cyan-rgb),.22); }
+
+/* 中栏头部和坐标带。 */
+body.ark-ui .stage-head {
+  border-top: 1px solid rgba(var(--tech-cyan-rgb),.25);
+  background:
+    linear-gradient(90deg, rgba(var(--tech-cyan-rgb),.08), transparent 25% 72%, rgba(123,115,214,.08)),
+    var(--ink-0);
+}
+body.ark-ui .stage-head::before,
+body.ark-ui .stage-head::after {
+  content: ""; position: absolute; top: -1px; width: 42px; height: 9px; pointer-events: none;
+  border-top: 2px solid var(--tech-cyan); opacity: .72;
+}
+body.ark-ui .stage-head::before { left: 16px; border-left: 1px solid var(--tech-cyan); }
+body.ark-ui .stage-head::after { right: 16px; border-right: 1px solid var(--amber); }
+body.ark-ui .stage-head .op-code {
+  position: relative; padding: 4px 10px 4px 12px; border: 1px solid rgba(var(--tech-cyan-rgb),.34);
+  border-left: 3px solid var(--amber); background: rgba(var(--tech-cyan-rgb),.045);
+  font-family: var(--f-mono); letter-spacing: .12em;
+}
+body.ark-ui .stage-head .op-code::after {
+  content: "// ACTIVE CHANNEL"; position: absolute; left: 10px; top: -8px;
+  padding: 0 4px; background: var(--ink-0); font: 700 8px/1 var(--f-tech); letter-spacing: .12em; color: var(--tech-cyan); opacity: .7;
+}
+body.ark-ui .stage-head .sh-tele {
+  border-left: 1px solid rgba(var(--tech-cyan-rgb),.25); padding-left: 13px;
+}
+body.ark-ui .stage-head .sh-t { position: relative; }
+body.ark-ui .stage-head .sh-t:not(:last-child)::after {
+  content: ""; position: absolute; right: -8px; top: 3px; width: 2px; height: 2px; background: var(--tech-cyan); opacity: .7;
+}
+body.ark-ui .stage-head .sh-load { border-color: rgba(var(--tech-cyan-rgb),.34); background: rgba(var(--tech-cyan-rgb),.04); }
+
+/* 侧栏与当前作战。 */
+body.ark-ui .sidebar { border-right-color: rgba(var(--tech-cyan-rgb),.28); }
+body.ark-ui .sidebar::before {
+  content: "OPS / CHANNEL 04"; display: block; position: absolute; top: 9px; right: 12px;
+  font: 700 8px/1 var(--f-tech); letter-spacing: .14em; color: var(--tech-cyan); opacity: .58; pointer-events: none;
+}
+body.ark-ui .op-item.active {
+  background-image: linear-gradient(90deg, rgba(var(--tech-cyan-rgb),.08), transparent 70%);
+}
+body.ark-ui .op-item.active::before {
+  background: linear-gradient(90deg, transparent, rgba(var(--tech-cyan-rgb),.28), transparent);
+}
+body.ark-ui .op-item .zone-tag { border-left-color: rgba(var(--tech-cyan-rgb),.68); color: var(--tech-cyan); }
+body.ark-ui .op-search:focus-within { border-color: var(--tech-cyan); box-shadow: 0 0 0 1px rgba(var(--tech-cyan-rgb),.15); }
+
+/* HUD 卡片统一为仪表模块。 */
+body.ark-ui .hud { border-left-color: rgba(var(--tech-cyan-rgb),.3); }
+body.ark-ui .hud-card {
+  background: linear-gradient(135deg, rgba(var(--tech-cyan-rgb),.045), transparent 38%), var(--art-tint, transparent);
+  border-color: rgba(var(--tech-cyan-rgb),.28);
+}
+body.ark-ui .hud-card::before,
+body.ark-ui .hud-card::after { border-color: var(--tech-cyan); opacity: .45; }
+body.ark-ui .hud-card:hover::before,
+body.ark-ui .hud-card:hover::after { opacity: .95; }
+body.ark-ui .hud-card .card-no {
+  background: linear-gradient(135deg, var(--amber) 0 48%, var(--tech-cyan) 49% 100%);
+  box-shadow: 0 0 10px rgba(var(--tech-cyan-rgb),.22);
+}
+body.ark-ui .hud-card .sec-h { border-bottom-color: rgba(var(--tech-cyan-rgb),.2); }
+body.ark-ui .hud-card .sec-h small { color: var(--tech-cyan); opacity: .74; }
+body.ark-ui .hud-card .sec-h::after {
+  content: ""; flex: 1; height: 1px; margin-left: 8px; opacity: .45;
+  background: repeating-linear-gradient(90deg, var(--tech-cyan) 0 10px, transparent 10px 15px);
+}
+body.ark-ui .op-wave { opacity: .9; }
+body.ark-ui .sanity-bar, body.ark-ui .meter { border-color: rgba(var(--tech-cyan-rgb),.3); }
+body.ark-ui .bridge .br-radar { border-top-color: rgba(var(--tech-cyan-rgb),.3); }
+
+/* 指令台电路边角和输入面。 */
+body.ark-ui .composer {
+  background-image:
+    linear-gradient(90deg, transparent 0 27px, rgba(var(--tech-cyan-rgb),.05) 27px 28px, transparent 28px 100%),
+    linear-gradient(0deg, transparent 0 27px, rgba(var(--tech-cyan-rgb),.035) 27px 28px, transparent 28px 100%);
+  background-size: 112px 112px;
+}
+body.ark-ui .composer::before { background: linear-gradient(90deg, var(--amber), var(--tech-cyan) 72%, transparent); }
+body.ark-ui .composer .cmp-head { border-bottom-color: rgba(var(--tech-cyan-rgb),.3); }
+body.ark-ui .composer .cmp-label b::before {
+  content: "◆"; margin-right: 6px; font-size: 8px; color: var(--tech-cyan); vertical-align: 2px;
+}
+body.ark-ui .composer .cmp-hint { color: var(--tech-cyan); opacity: .72; }
+body.ark-ui .composer .cmp-bar { border-top: 1px solid rgba(var(--tech-cyan-rgb),.18); }
+body.ark-ui .composer textarea {
+  background: linear-gradient(90deg, rgba(var(--tech-cyan-rgb),.035), transparent 45%);
+  caret-color: var(--tech-cyan);
+}
+body.ark-ui .composer:focus-within { border-color: var(--tech-cyan) !important; }
+body.ark-ui .composer:focus-within .cmp-scan {
+  opacity: .7; transform: translateX(100%); transition: transform .9s cubic-bezier(.2,.8,.2,1);
+}
+body.ark-ui .composer .cmp-scan {
+  display: block; position: absolute; left: 0; top: 0; width: 22%; height: 1px; z-index: 2; opacity: 0;
+  background: linear-gradient(90deg, transparent, var(--tech-cyan), transparent); pointer-events: none;
+}
+body.ark-ui .cmp-bar :is(#zoneBtn,#modelBtn,#attachBtn,.perm-select) { border-color: rgba(var(--tech-cyan-rgb),.28) !important; }
+body.ark-ui .cmp-bar :is(#zoneBtn,#modelBtn,#attachBtn,.perm-select):is(:hover,[aria-expanded="true"],:focus-within) { border-color: var(--tech-cyan) !important; }
+body.ark-ui .cmp-bar #sendBtn { box-shadow: inset 0 1px rgb(255 255 255 / 55%), inset 0 -2px rgb(0 0 0 / 12%), 0 0 0 1px rgba(var(--tech-cyan-rgb),.22), 0 8px 18px -7px rgba(var(--amber-rgb),.72) !important; }
+
+/* 弹窗与选择器有同一套扫描边。 */
+body.ark-ui :is(.mdl-pop,.op-menu,.layer .dialog)::after {
+  content: ""; position: absolute; left: 12px; right: 12px; top: 7px; height: 1px;
+  background: linear-gradient(90deg, var(--tech-cyan), transparent 42%, var(--amber)); opacity: .58; pointer-events: none;
+}
+body.ark-ui .mdl-pop .mp-head { border-bottom-color: rgba(var(--tech-cyan-rgb),.25); }
+body.ark-ui .mdl-pop .mp-item:hover { background: rgba(var(--tech-cyan-rgb),.09); }
+
+/* 底带变成设备铭牌。 */
+body.ark-ui .vessel-foot { border-top-color: rgba(var(--tech-cyan-rgb),.32); background-image: linear-gradient(90deg, rgba(var(--tech-cyan-rgb),.06), transparent 40%); }
+body.ark-ui .vessel-foot::before { background: linear-gradient(90deg, var(--tech-cyan), transparent 22%, var(--amber) 72%, transparent); opacity: .7; }
+body.ark-ui .vf-kv b { color: var(--tech-cyan); }
+body.ark-ui .vf-tag { color: var(--tech-cyan); opacity: .72; }
+
+/* 浅色模式只降低网格，不丢掉科技感。 */
+body.ark-ui[data-theme="light"] .stage { background-image: linear-gradient(90deg, transparent 0 31px, rgba(42,81,94,.075) 31px 32px, transparent 32px 100%), linear-gradient(0deg, transparent 0 31px, rgba(42,81,94,.055) 31px 32px, transparent 32px 100%), radial-gradient(circle at 72% 20%, rgba(61,123,146,.08), transparent 36%); }
+body.ark-ui[data-theme="light"] .hud-card { background-image: linear-gradient(135deg, rgba(61,123,146,.045), transparent 38%); }
+
+@media (max-width: 1080px) {
+  body.ark-ui .sidebar::before, body.ark-ui .tb-status::before { display: none; }
+  body.ark-ui .stage-head::before, body.ark-ui .stage-head::after { width: 24px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  body.ark-ui .composer .cmp-scan { display: none; }
+}
+
 </style>
 </head>
 <body class="booting">
@@ -7815,7 +7993,7 @@ body.ark-ui:is([data-glass="liquid"],[data-glass="fluid"]) {
     </div>
     <div class="boot-strip bot">
       <span class="caution"></span>
-      <span id="bootBuild">Boot sequence  Build 4.2.14</span>
+      <span id="bootBuild">Boot sequence  Build 4.2.40</span>
       <span class="skip">点击任意处跳过</span>
     </div>
   </div>
@@ -8191,7 +8369,7 @@ body.ark-ui:is([data-glass="liquid"],[data-glass="fluid"]) {
   <span class="vf-grow"></span>
   <span class="vf-tag">PRTS · TERMINAL SERVICE</span>
   <span class="vf-clock" id="vfClock">--:--:--</span>
-  <span class="vf-ver">v4.2.14</span>
+  <span class="vf-ver">v4.2.40</span>
 </footer>
 
 <!-- ========== 权限申请 / 提问 ========== -->
@@ -23507,3 +23685,4 @@ var LGSN = (() => {
 </script>
 </body>
 </html>
+
