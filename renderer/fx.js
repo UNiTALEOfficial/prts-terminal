@@ -65,7 +65,8 @@
       });
     }
     streams.length = 0;
-    for (let i = 0; i < 26; i++) streams.push({ x: Math.random() * W, y: Math.random() * H, v: 1.5 + Math.random() * 4, len: 30 + Math.random() * 120 });
+    const streamCount = document.body && document.body.dataset.glass === 'holo' ? 38 : 26;
+    for (let i = 0; i < streamCount; i++) streams.push({ x: Math.random() * W, y: Math.random() * H, v: 1.5 + Math.random() * 4, len: 30 + Math.random() * 120 });
   }
 
   function onDown(e) {
@@ -160,6 +161,8 @@
   function loop(t) {
     cancelAnimationFrame(raf);
     if (level === 'off' || document.hidden || held) { ctx && ctx.clearRect(0, 0, W, H); return; }
+    // 全息标准档只绘制首帧作为静态底图，避免保留整条 Canvas RAF 链。
+    if (level === 'normal' && document.body.dataset.glass === 'holo' && last) return;
     raf = requestAnimationFrame(loop);
     const dt = Math.min(50, t - last || 16.7);
     last = t;
@@ -254,14 +257,14 @@
     }
 
     // 执行中：两侧数据流（一次描边）
-    if (busy) {
+    if (busy || document.body.dataset.glass === 'holo') {
       const sp = new Path2D();
       for (const s of streams) {
         s.y += s.v * k * 2;
         if (s.y - s.len > H) { s.y = -10; s.x = Math.random() < 0.5 ? Math.random() * W * 0.18 : W - Math.random() * W * 0.18; }
         sp.moveTo(s.x, s.y - s.len); sp.lineTo(s.x, s.y);
       }
-      ctx.strokeStyle = rgba(AMBER, 0.22); ctx.stroke(sp);
+      ctx.strokeStyle = rgba(document.body.dataset.glass === 'holo' ? CYAN : AMBER, document.body.dataset.glass === 'holo' ? 0.24 : 0.22); ctx.stroke(sp);
     }
 
     // 扫描束：每 9 秒一次（执行中每 3 秒），渐变复用
@@ -396,7 +399,7 @@
   function setLevel(l) {
     level = reduce ? 'off' : (l || 'max');
     document.body.dataset.fx = level;
-    if (cv) { seed(); cv.style.display = level === 'off' ? 'none' : ''; loop(performance.now()); }
+    if (cv) { seed(); last = 0; cv.style.display = level === 'off' ? 'none' : ''; loop(performance.now()); }
   }
   function setBusy(b) {
     if (busy === !!b) return;

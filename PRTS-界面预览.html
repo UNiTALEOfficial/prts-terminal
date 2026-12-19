@@ -7943,6 +7943,147 @@ body.ark-ui[data-theme="light"] .hud-card { background-image: linear-gradient(13
   body.ark-ui .composer .cmp-scan { display: none; }
 }
 
+/* PRTS 4.2.41 · 全息舰桥
+   只使用一张已有的 fxBg Canvas 加一层静态 CSS 结构。数据流不创建 DOM 节点，
+   每帧只画一条合并 Path2D，动效关闭、窗口隐藏或系统减弱动态效果时自动停帧。 */
+
+body.ark-ui[data-glass="holo"] {
+  color-scheme: dark;
+  --holo-cyan: #57e5ff;
+  --holo-cyan-rgb: 87,229,255;
+  --holo-blue: #7b8dff;
+  --holo-blue-rgb: 123,141,255;
+  --holo-grid: rgba(87,229,255,.09);
+  --holo-plate: rgba(4,14,28,.78);
+  --holo-rim: rgba(87,229,255,.42);
+  --ink-0: #020711;
+  --ink-1: #061322;
+  --ink-2: #0a1d31;
+  --ink-3: #10314b;
+  --bone: #e8fbff;
+  --bone-2: #9bc7d6;
+  --bone-3: #5f91a3;
+  --line: rgba(130,220,255,.28);
+  --line-soft: rgba(130,220,255,.12);
+  --code-bg: #03101a;
+  --pop-bg: #041321;
+  --scrim: rgba(1,6,12,.82);
+  --head-bg: #e8fbff;
+  --head-fg: #03101a;
+  --plate: #e8fbff;
+  --plate-ink: #03101a;
+  background: #020711;
+}
+body.ark-ui[data-glass="holo"] .shell,
+body.ark-ui[data-glass="holo"] .shell > .stage,
+body.ark-ui[data-glass="holo"] .shell > .stage .feed,
+body.ark-ui[data-glass="holo"] .shell > .stage .empty {
+  background-color: #020711 !important;
+  color: var(--bone) !important;
+}
+body.ark-ui[data-glass="holo"] .shell > .stage {
+  background: radial-gradient(circle at 50% 12%, rgba(var(--holo-cyan-rgb),.08), transparent 42%), linear-gradient(180deg, #061322 0%, #020711 72%) !important;
+  transition: none !important;
+}
+body.ark-ui[data-glass="holo"] #fxBg {
+  display: block !important;
+  opacity: .56;
+  z-index: 0;
+}
+body.ark-ui[data-glass="holo"] .lg-aurora { display: none !important; }
+body.ark-ui[data-glass="holo"] .crt { opacity: .22; }
+
+/* 一层很轻的扫描面，和 Canvas 数据流分工。 */
+body.ark-ui[data-glass="holo"]::after {
+  content: ""; position: fixed; inset: 0; z-index: 3; pointer-events: none; opacity: .42;
+  background: repeating-linear-gradient(0deg, transparent 0 3px, rgba(var(--holo-cyan-rgb),.035) 3px 4px);
+  mix-blend-mode: screen;
+}
+body.ark-ui[data-glass="holo"] .shell > .stage > .stage-holo {
+  opacity: .9; inset: -96px 0 0 0; z-index: 0;
+  background-image:
+    linear-gradient(rgba(var(--holo-cyan-rgb),.13) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(var(--holo-cyan-rgb),.10) 1px, transparent 1px),
+    linear-gradient(135deg, transparent 0 48%, rgba(var(--holo-blue-rgb),.08) 49% 50%, transparent 51%);
+  background-size: 48px 48px, 48px 48px, 240px 240px;
+  mask-image: linear-gradient(180deg, #000 0 72%, transparent 100%);
+}
+body.ark-ui[data-glass="holo"] .shell > .stage > .stage-holo::after {
+  display: block; content: ""; position: absolute; inset: 0; height: 180px;
+  background: linear-gradient(180deg, transparent, rgba(var(--holo-cyan-rgb),.13), transparent);
+  opacity: .5; animation: holoScan 8s linear infinite; will-change: transform;
+}
+@keyframes holoScan { from { transform: translateY(-200px); } to { transform: translateY(calc(100vh + 200px)); } }
+
+body.ark-ui[data-glass="holo"] .titlebar {
+  background: linear-gradient(90deg, rgba(5,16,30,.96), rgba(7,10,22,.9));
+  border-bottom-color: var(--holo-rim);
+}
+body.ark-ui[data-glass="holo"] .tb-status,
+body.ark-ui[data-glass="holo"] .tb-tele { color: #b9f4ff; }
+body.ark-ui[data-glass="holo"] .tb-tele { border-color: var(--holo-rim); background: rgba(var(--holo-cyan-rgb),.08); }
+body.ark-ui[data-glass="holo"] .tb-tele u,
+body.ark-ui[data-glass="holo"] .tb-status::before { color: var(--holo-cyan); }
+body.ark-ui[data-glass="holo"] .tb-hazard { opacity: .34; filter: hue-rotate(150deg) saturate(1.4); }
+
+/* 玻璃改成深色全息屏，边缘用冷光线勾勒。 */
+body.ark-ui[data-glass="holo"] .shell > :is(.sidebar,.hud),
+body.ark-ui[data-glass="holo"] .stage-head,
+body.ark-ui[data-glass="holo"] .composer,
+body.ark-ui[data-glass="holo"] .hud-card {
+  background: linear-gradient(135deg, rgba(var(--holo-cyan-rgb),.08), transparent 34%), var(--holo-plate) !important;
+  border-color: var(--holo-rim) !important;
+  box-shadow: inset 0 1px rgba(255,255,255,.12), 0 0 0 1px rgba(var(--holo-cyan-rgb),.07), 0 12px 30px rgba(0,0,0,.35) !important;
+}
+body.ark-ui[data-glass="holo"] .shell > .sidebar,
+body.ark-ui[data-glass="holo"] .shell > .hud {
+  background: linear-gradient(135deg, rgba(var(--holo-cyan-rgb),.08), transparent 34%), var(--holo-plate) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+body.ark-ui[data-glass="holo"] .shell > .sidebar { border-right-color: var(--holo-rim) !important; }
+body.ark-ui[data-glass="holo"] .shell > .hud { border-left-color: var(--holo-rim) !important; }
+body.ark-ui[data-glass="holo"] .hud-card .sec-h small,
+body.ark-ui[data-glass="holo"] .sh-tele .sh-t i,
+body.ark-ui[data-glass="holo"] .deck-tag,
+body.ark-ui[data-glass="holo"] .deck-cap { color: var(--holo-cyan); }
+body.ark-ui[data-glass="holo"] .hud-card .card-no { background: var(--holo-cyan); color: #02101b; box-shadow: 0 0 14px rgba(var(--holo-cyan-rgb),.45); }
+body.ark-ui[data-glass="holo"] .hud-card::before,
+body.ark-ui[data-glass="holo"] .hud-card::after { border-color: var(--holo-cyan); opacity: .78; }
+
+body.ark-ui[data-glass="holo"] .op-item.active {
+  background: linear-gradient(90deg, rgba(var(--holo-cyan-rgb),.25), rgba(var(--holo-cyan-rgb),.04) 72%) !important;
+  box-shadow: inset 3px 0 var(--holo-cyan), inset 0 1px rgba(255,255,255,.15), 0 0 20px rgba(var(--holo-cyan-rgb),.08) !important;
+}
+body.ark-ui[data-glass="holo"] .composer .cmp-head {
+  background: linear-gradient(90deg, rgba(var(--holo-cyan-rgb),.16), transparent 60%), rgba(3,11,22,.88);
+  border-bottom-color: var(--holo-rim);
+}
+body.ark-ui[data-glass="holo"] .composer .cmp-label b::before { color: var(--holo-cyan); }
+body.ark-ui[data-glass="holo"] .composer textarea { background: linear-gradient(90deg, rgba(var(--holo-cyan-rgb),.07), transparent 58%); caret-color: var(--holo-cyan); }
+body.ark-ui[data-glass="holo"] .cmp-bar :is(#zoneBtn,#modelBtn,#attachBtn,.perm-select) { border-color: rgba(var(--holo-cyan-rgb),.42) !important; background: rgba(4,18,32,.72) !important; }
+body.ark-ui[data-glass="holo"] .cmp-bar :is(#zoneBtn,#modelBtn,#attachBtn,.perm-select):is(:hover,[aria-expanded="true"],:focus-within) { border-color: var(--holo-cyan) !important; box-shadow: 0 0 0 1px rgba(var(--holo-cyan-rgb),.25), inset 0 0 18px rgba(var(--holo-cyan-rgb),.09) !important; }
+body.ark-ui[data-glass="holo"] .cmp-bar #sendBtn { background: linear-gradient(135deg, #b9fbff, #44d8ff 54%, #4776ff) !important; color: #03101a; box-shadow: 0 0 22px rgba(var(--holo-cyan-rgb),.42) !important; }
+
+/* 弹层像悬浮的全息窗口。 */
+body.ark-ui[data-glass="holo"] :is(.mdl-pop,.zone-pop,.op-menu,.layer .dialog) {
+  background: rgba(3,12,24,.94) !important; border: 1px solid var(--holo-rim) !important;
+  box-shadow: 0 0 0 1px rgba(var(--holo-cyan-rgb),.12), 0 18px 55px rgba(0,0,0,.62), inset 0 0 35px rgba(var(--holo-cyan-rgb),.07) !important;
+}
+body.ark-ui[data-glass="holo"] :is(.mdl-pop,.zone-pop,.op-menu,.layer .dialog)::before { background: linear-gradient(90deg, var(--holo-cyan), var(--holo-blue), transparent) !important; }
+
+/* 性能档位。满配才流动，标准只保留静态网格，轻量与关闭不画 Canvas。 */
+body.ark-ui[data-glass="holo"][data-fx="normal"] .shell > .stage > .stage-holo::after { animation: none; opacity: 0; }
+body.ark-ui[data-glass="holo"].fx-lite #fxBg,
+body.ark-ui[data-glass="holo"][data-fx="off"] #fxBg { display: none !important; }
+body.ark-ui[data-glass="holo"].fx-lite .shell > .stage > .stage-holo::after,
+body.ark-ui[data-glass="holo"][data-fx="off"] .shell > .stage > .stage-holo::after { display: none; }
+body.ark-ui[data-glass="holo"][data-fx="off"] .shell > .stage > .stage-holo { opacity: .35; }
+@media (prefers-reduced-motion: reduce) {
+  body.ark-ui[data-glass="holo"] #fxBg { display: none !important; }
+  body.ark-ui[data-glass="holo"] .shell > .stage > .stage-holo::after { animation: none; display: none; }
+}
+
 </style>
 </head>
 <body class="booting">
@@ -7993,7 +8134,7 @@ body.ark-ui[data-theme="light"] .hud-card { background-image: linear-gradient(13
     </div>
     <div class="boot-strip bot">
       <span class="caution"></span>
-      <span id="bootBuild">Boot sequence  Build 4.2.40</span>
+      <span id="bootBuild">Boot sequence  Build 4.2.41</span>
       <span class="skip">点击任意处跳过</span>
     </div>
   </div>
@@ -8369,7 +8510,7 @@ body.ark-ui[data-theme="light"] .hud-card { background-image: linear-gradient(13
   <span class="vf-grow"></span>
   <span class="vf-tag">PRTS · TERMINAL SERVICE</span>
   <span class="vf-clock" id="vfClock">--:--:--</span>
-  <span class="vf-ver">v4.2.40</span>
+  <span class="vf-ver">v4.2.41</span>
 </footer>
 
 <!-- ========== 权限申请 / 提问 ========== -->
@@ -8535,6 +8676,7 @@ body.ark-ui[data-theme="light"] .hud-card { background-image: linear-gradient(13
         </label>
         <label>界面质感
           <select name="glass">
+            <option value="holo">全息舰桥：数据流、扫描屏与冷光网格</option>
             <option value="liquid">液态玻璃：真实折射的透镜边缘 + 弹性面板，极光从玻璃下面透上来</option>
             <option value="fluid">流体玻璃：半透明磨砂 + 缓缓流动的背景光雾</option>
             <option value="solid">平面：实色面板、直角，旧版观感</option>
@@ -9363,7 +9505,8 @@ body.ark-ui[data-theme="light"] .hud-card { background-image: linear-gradient(13
       });
     }
     streams.length = 0;
-    for (let i = 0; i < 26; i++) streams.push({ x: Math.random() * W, y: Math.random() * H, v: 1.5 + Math.random() * 4, len: 30 + Math.random() * 120 });
+    const streamCount = document.body && document.body.dataset.glass === 'holo' ? 38 : 26;
+    for (let i = 0; i < streamCount; i++) streams.push({ x: Math.random() * W, y: Math.random() * H, v: 1.5 + Math.random() * 4, len: 30 + Math.random() * 120 });
   }
 
   function onDown(e) {
@@ -9458,6 +9601,8 @@ body.ark-ui[data-theme="light"] .hud-card { background-image: linear-gradient(13
   function loop(t) {
     cancelAnimationFrame(raf);
     if (level === 'off' || document.hidden || held) { ctx && ctx.clearRect(0, 0, W, H); return; }
+    // 全息标准档只绘制首帧作为静态底图，避免保留整条 Canvas RAF 链。
+    if (level === 'normal' && document.body.dataset.glass === 'holo' && last) return;
     raf = requestAnimationFrame(loop);
     const dt = Math.min(50, t - last || 16.7);
     last = t;
@@ -9552,14 +9697,14 @@ body.ark-ui[data-theme="light"] .hud-card { background-image: linear-gradient(13
     }
 
     // 执行中：两侧数据流（一次描边）
-    if (busy) {
+    if (busy || document.body.dataset.glass === 'holo') {
       const sp = new Path2D();
       for (const s of streams) {
         s.y += s.v * k * 2;
         if (s.y - s.len > H) { s.y = -10; s.x = Math.random() < 0.5 ? Math.random() * W * 0.18 : W - Math.random() * W * 0.18; }
         sp.moveTo(s.x, s.y - s.len); sp.lineTo(s.x, s.y);
       }
-      ctx.strokeStyle = rgba(AMBER, 0.22); ctx.stroke(sp);
+      ctx.strokeStyle = rgba(document.body.dataset.glass === 'holo' ? CYAN : AMBER, document.body.dataset.glass === 'holo' ? 0.24 : 0.22); ctx.stroke(sp);
     }
 
     // 扫描束：每 9 秒一次（执行中每 3 秒），渐变复用
@@ -9694,7 +9839,7 @@ body.ark-ui[data-theme="light"] .hud-card { background-image: linear-gradient(13
   function setLevel(l) {
     level = reduce ? 'off' : (l || 'max');
     document.body.dataset.fx = level;
-    if (cv) { seed(); cv.style.display = level === 'off' ? 'none' : ''; loop(performance.now()); }
+    if (cv) { seed(); last = 0; cv.style.display = level === 'off' ? 'none' : ''; loop(performance.now()); }
   }
   function setBusy(b) {
     if (busy === !!b) return;
@@ -17450,7 +17595,14 @@ var LGSN = (() => {
     // 轻量是叠在满配上的一个类：数据里仍算 full，这样所有 :not([data-fx="off"]) 的规则照常，
     // 再由 vessel.css 的 .fx-lite 把持续动画逐条关掉
     b.classList.toggle('fx-lite', state.config.fx === 'lite');
-    b.dataset.glass = ['solid', 'fluid', 'liquid'].includes(state.config.glass) ? state.config.glass : 'fluid';
+    b.dataset.glass = ['solid', 'fluid', 'liquid', 'holo'].includes(state.config.glass) ? state.config.glass : 'fluid';
+    // 全息材质只在选择它时启用背景 Canvas，旧材质继续保持零 Canvas 绘制。
+    // 这样「高大上」是一个可选档位，也不会把现有流体/制式用户拖进持续重绘。
+    if (b.dataset.glass === 'holo' && state.config.fx !== 'off' && state.config.fx !== 'lite') {
+      FX.setLevel(state.config.fx === 'normal' ? 'normal' : 'max');
+    } else {
+      FX.setLevel('off');
+    }
     // 液态玻璃的实心折射：有 WebGL2 就用引擎画（输入框 / 对话框 / 弹层），
     // 没有或动效关掉时退回 liquid.css 的 CSS 玻璃，界面不会坏。
     if (window.PRTSGlass) {
@@ -20992,7 +21144,7 @@ var LGSN = (() => {
     if (f.elements.reading) f.elements.reading.value = c.reading === 'comfortable' ? 'comfortable' : 'standard';
     f.elements.theme.value = c.theme === 'dark' ? 'dark' : 'light';
     f.elements.scheme.value = ['crimson', 'abyss', 'mono'].includes(c.scheme) ? c.scheme : 'amber';
-    f.elements.glass.value = ['solid', 'fluid', 'liquid'].includes(c.glass) ? c.glass : 'fluid';
+    f.elements.glass.value = ['solid', 'fluid', 'liquid', 'holo'].includes(c.glass) ? c.glass : 'fluid';
     f.elements.closeAction.value = ['tray', 'quit'].includes(c.closeAction) ? c.closeAction : 'ask';
     f.elements.backgroundRun.checked = c.backgroundRun !== false;
     f.elements.autoUpdate.checked = c.autoUpdate !== false;

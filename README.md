@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-4.2.10-FFB000?style=flat-square&labelColor=191A1E">
+  <img alt="version" src="https://img.shields.io/badge/version-4.2.41-FFB000?style=flat-square&labelColor=191A1E">
   <img alt="platform" src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-FFB000?style=flat-square&labelColor=191A1E">
   <img alt="electron" src="https://img.shields.io/badge/Electron-desktop-FFB000?style=flat-square&labelColor=191A1E">
   <img alt="node" src="https://img.shields.io/badge/Node.js-%E2%89%A518-FFB000?style=flat-square&labelColor=191A1E">
@@ -136,6 +136,7 @@ Windows 上执行命令要用 Git Bash。自动检测失败时，在设置里填
 - **右舷**：干员档案（星级 / 职业 / 精英化 / 信赖）、理智三读数、缓存命中率、舰桥信使预报、任务目标完成度，以及一张作战许可印章——四档权限可以直接点开切换。
 - **全息仪表层**：网格、扫描带、巡光、雷达、光标准星、数据雨等装饰，随设置里的「界面动效」三档增减；鼠标停下超过 0.9 秒准星会淡出，不挡阅读；落在输入框里换回 I 型光标。
 - **质感**：「流体玻璃」把两栏、标题栏、输入框和弹层做成半透明磨砂，背后两层光雾缓慢漂移；设置里可以切回「制式」的实色硬边。
+- **全息舰桥**：「全息舰桥」提供冷光网格、数据流、扫描屏和蓝色链路遥测。它复用单张背景 Canvas，只有全息材质的满配档位持续绘制，标准档保留静态结构，轻量与关闭档停止绘制。
 
 样式按职责分成五份：`styles.css`（基础版式）、`theme.css`（三色与主题）、`fluid.css`（玻璃质感）、`deck.css`（甲板版式）、`vessel.css`（舰体涂装）。换主题不用碰前两份。
 
