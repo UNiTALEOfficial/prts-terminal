@@ -1185,7 +1185,20 @@
     }
     return b;
   }
+  // 启动期（开机自检 / 入场过场及之后一小段排版稳定期）：主界面还在幕后铺记录，
+  // 字体、窗口化和 content-visibility 占位落定会改 scrollHeight / scrollTop 并触发
+  // 滚动事件，那不是博士在翻记录。用户一旦真的滚动就立即结束这段保护期。
+  let startupGuard = true, startupGuardTimer = 0;
+  function endStartupGuard() {
+    if (!startupGuard) return;
+    startupGuard = false;
+    if (startupGuardTimer) { clearTimeout(startupGuardTimer); startupGuardTimer = 0; }
+  }
+  function bootVisible() {
+    return !!(document.getElementById('boot') || document.body.classList.contains('booting') || document.body.classList.contains('entering'));
+  }
   function showBackBottom(text) {
+    if (bootVisible() || startupGuard) { hideBackBottom(); return; }
     const b = backBottomEl();
     b.textContent = text || '有新回复 · 回到底部';
     b.hidden = false;
@@ -1295,7 +1308,7 @@
     const settle = () => {
       if (my !== pinSeq) return;
       const atBottom = f.scrollHeight - f.scrollTop - f.clientHeight < 8;
-      if (expected >= 0 && f.scrollTop < expected - 4 && !atBottom) return;
+      if (expected >= 0 && f.scrollTop < expected - 4 && !atBottom && !startupGuard) return;
       setFeedTop(f, f.scrollHeight);
       expected = f.scrollTop;
     };
@@ -5534,7 +5547,12 @@
     setTimeout(() => {
       document.body.classList.remove('booting');
       document.body.classList.add('entering');
-      setTimeout(() => document.body.classList.remove('entering'), 1800);
+      setTimeout(() => {
+        document.body.classList.remove('entering');
+        // 过场结束后再留一段排版稳定期（content-visibility 真实高度、字体度量落定）；
+        // 期间用户一滚动（wheel / 触摸 / 点击 / 键盘 / 选中文本）会提前结束。
+        if (startupGuard && !startupGuardTimer) startupGuardTimer = setTimeout(endStartupGuard, 3000);
+      }, 1800);
       if (pendingHealMsg) { const m = pendingHealMsg; pendingHealMsg = null; setTimeout(() => toast(m, 5200), 700); }
       if (zoneQueue.length) setTimeout(showNextZoneSuggestion, 900);
     }, CUT);
@@ -6160,12 +6178,14 @@
       if (f && sel.anchorNode.parentElement && f.contains(sel.anchorNode)) {
         followBottom = false;
         scrollOpSeq++;
+        endStartupGuard();
         if (anchorJob) anchorJob.stop();
       }
     });
     $('feed').addEventListener('keydown', (e) => {
       if (e.key === 'PageUp' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'PageDown' || e.key === 'ArrowDown' || e.key === 'End' || e.key === ' ') {
         userScrollAt = performance.now();
+        endStartupGuard();
       }
       if (e.key === 'PageUp' || e.key === 'ArrowUp' || e.key === 'Home') {
         scrollOpSeq++; followBottom = false; pinSeq++;
@@ -6175,7 +6195,7 @@
         if (anchorJob) anchorJob.stop();
       }
     });
-    const markUserScroll = () => { userScrollAt = performance.now(); };
+    const markUserScroll = () => { userScrollAt = performance.now(); endStartupGuard(); };
     $('feed').addEventListener('wheel', markUserScroll, { passive: true });
     $('feed').addEventListener('touchstart', markUserScroll, { passive: true });
     $('feed').addEventListener('pointerdown', markUserScroll, { passive: true });
@@ -6199,6 +6219,12 @@
       }
       if (progTop !== null && Math.abs(f.scrollTop - progTop) < 4) {
         progTop = null;
+      } else if ((startupGuard || bootVisible()) && nowT - userScrollAt > 200) {
+        // 启动期排版落定（字体 / content-visibility / 窗口化高度）也会改 scrollTop：
+        // 不是博士在滚，不能停掉 pinBottom 或弹出「回到底部」；继续把记录顶到底。
+        progTop = null;
+        if (followBottom) pinBottom();
+        return;
       } else {
         // 非程序写入：用户滚动（滚轮、拖滚动条、触控板等）
         progTop = null;

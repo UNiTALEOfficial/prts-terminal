@@ -634,6 +634,8 @@ body.ark-ui .hud .unit-card:not(.unit-open) .u-act { display: none; }
 }
 .back-bottom:hover { background: var(--amber); color: #111; }
 .back-bottom[hidden] { display: none; }
+body.booting .back-bottom,
+body.entering .back-bottom { display: none !important; }
 
 /* A1：作战列表虚拟窗口的上下占位块 */
 .op-list > li.op-spacer {
