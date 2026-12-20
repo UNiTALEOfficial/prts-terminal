@@ -19,7 +19,16 @@ param(
 $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
 
-function Say($t, $c = 'Gray') { Write-Host $t -ForegroundColor $c }
+function Say($t, $c = 'Gray') {
+  # Windows PowerShell 5.1 在父子进程切换时偶尔会让 Write-Host 走回系统代码页。
+  # 直接写 Console，并显式恢复颜色，避免中文标题出现乱码或重复字符。
+  try {
+    $oldColor = [Console]::ForegroundColor
+    if ($c -and [Enum]::IsDefined([System.ConsoleColor], $c)) { [Console]::ForegroundColor = [System.ConsoleColor]::$c }
+    [Console]::WriteLine([string]$t)
+    [Console]::ForegroundColor = $oldColor
+  } catch { Write-Host $t -ForegroundColor $c }
+}
 
 $Root = (Split-Path -Parent $PSScriptRoot).TrimEnd('\')
 $Ver = ([string](Get-Content -LiteralPath (Join-Path $Root 'VERSION') -Raw)).Trim()
