@@ -1,4 +1,4 @@
-﻿# 把 dist 里的 NSIS 安装包发到 GitHub Releases。由 tools/update.ps1 在更新完成后调用。
+﻿# 把增量更新包发到 GitHub Releases。由 上传到GitHub.bat 调用。
 #
 # 用法：
 #   npm run dist                     # 先构建，产物在 dist\PRTS-Terminal-Setup-<版本>.exe
@@ -34,9 +34,18 @@ if ($CommitSha) {
   $Target = 'main'
 }
 if (-not $Exe) { $Exe = Join-Path $Root ('dist\PRTS-Terminal-Setup-' + $Ver + '.exe') }
-if (-not (Test-Path -LiteralPath $Exe)) {
-  Say ('> 找不到安装包：' + $Exe) 'Red'
-  Say '  先跑 npm run dist，或用 -Exe 指定路径。' 'Yellow'
+# 当前发布流程以增量包为唯一必需资产。安装包可选，缺失时直接跳过。
+if ($Exe -and -not (Test-Path -LiteralPath $Exe)) {
+  Say ('> 找不到安装包，跳过安装包发布：' + $Exe) 'Yellow'
+  $Exe = ''
+}
+$zipCandidate = Join-Path $Root ('prts-update-' + $Ver + '.zip')
+if (-not (Test-Path -LiteralPath $zipCandidate)) {
+  $zipCandidate = Join-Path $Root ('backup\applied\prts-update-' + $Ver + '.zip')
+}
+if (-not (Test-Path -LiteralPath $zipCandidate)) {
+  Say ('> 找不到增量包：prts-update-' + $Ver + '.zip') 'Red'
+  Say '  请先把增量包放回安装目录，或用本机 BAT 生成后再发布。' 'Yellow'
   exit 1
 }
 
@@ -92,20 +101,18 @@ if (-not $Notes) {
 $BodyTemplate = @'
 ## PRTS Terminal {{VER}}
 
-Windows 10 / 11（x64）安装包。安装后从开始菜单或桌面图标启动，**不需要另外安装 Node.js 或 Git**。
+本 Release 以已安装用户使用的增量更新包为主，更新时由安装目录里的 BAT 执行覆盖。
 
 ### 更新说明
 
 {{NOTES}}
 
-### 两种获取方式
+### 获取方式
 
-- **安装包**（推荐给新用户）：下载下面的 `PRTS-Terminal-Setup-{{VER}}.exe`，双击安装。装到 `%LOCALAPPDATA%\Programs\PRTS Terminal`，不需要管理员权限。
-- **增量更新包**（已安装用户）：`prts-update-{{VER}}.zip` 双击 `update.bat` 覆盖，约 700 KB。
+- **增量更新包**（已安装用户）：下载 `prts-update-{{VER}}.zip`，放进安装目录后运行 `update.bat`。
 
 ### 关于 Claude Code
 
-- 安装包内置的 Claude Code 内核与 npm 发布版逐字节一致，未做任何修改。
 - 需要自备 Anthropic API Key（或兼容中转）。本应用不提供 Claude.ai 账号登录，不代付、不转售、不经手 Claude 用量。
 - 本项目为个人项目，与 Anthropic 无关联，也未获其背书。使用受 Anthropic 的 [Commercial Terms](https://www.anthropic.com/legal/commercial-terms) / [Consumer Terms](https://www.anthropic.com/legal/consumer-terms) 约束。
 
@@ -180,7 +187,7 @@ function Put-Asset([string]$path) {
   }
 }
 
-Put-Asset $Exe
+if ($Exe) { Put-Asset $Exe } else { Say '  - 跳过安装包资产，仅发布增量包。' 'DarkGray' }
 $zip = Join-Path $Root ('prts-update-' + $Ver + '.zip')
 # update.ps1 装完会把安装目录里的更新包挪进 backup\applied，两个窗口并行时
 # 发布这一步总是晚于它，所以这里回退去找归档位置。
