@@ -264,7 +264,7 @@
         if (s.y - s.len > H) { s.y = -10; s.x = Math.random() < 0.5 ? Math.random() * W * 0.18 : W - Math.random() * W * 0.18; }
         sp.moveTo(s.x, s.y - s.len); sp.lineTo(s.x, s.y);
       }
-      ctx.strokeStyle = rgba(document.body.dataset.glass === 'holo' ? CYAN : AMBER, document.body.dataset.glass === 'holo' ? 0.24 : 0.22); ctx.stroke(sp);
+      ctx.strokeStyle = rgba(document.body.dataset.glass === 'holo' ? CYAN : AMBER, document.body.dataset.glass === 'holo' ? 0.40 : 0.22); ctx.stroke(sp);
     }
 
     // 扫描束：每 9 秒一次（执行中每 3 秒），渐变复用

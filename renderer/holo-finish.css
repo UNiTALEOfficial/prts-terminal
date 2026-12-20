@@ -1,4 +1,4 @@
-/* PRTS 4.2.41 · 全息舰桥
+/* PRTS 4.2.43 · 全息舰桥
    只使用一张已有的 fxBg Canvas 加一层静态 CSS 结构。数据流不创建 DOM 节点，
    每帧只画一条合并 Path2D，动效关闭、窗口隐藏或系统减弱动态效果时自动停帧。 */
 
@@ -138,3 +138,131 @@ body.ark-ui[data-glass="holo"][data-fx="off"] .shell > .stage > .stage-holo { op
   body.ark-ui[data-glass="holo"] #fxBg { display: none !important; }
   body.ark-ui[data-glass="holo"] .shell > .stage > .stage-holo::after { animation: none; display: none; }
 }
+
+
+/* 4.2.43：强化全息投影层。让全息档一眼看出空间网格、投影环和扫描轨道，
+   所有新增内容都来自现有伪元素，不创建新的 DOM 节点。 */
+body.ark-ui[data-glass="holo"] .shell > .stage {
+  isolation: isolate;
+  background:
+    radial-gradient(ellipse at 50% 45%, rgba(var(--holo-cyan-rgb),.11), transparent 38%),
+    radial-gradient(ellipse at 50% 108%, rgba(var(--holo-blue-rgb),.15), transparent 46%),
+    linear-gradient(180deg, #071a2c 0%, #020711 64%, #01040b 100%) !important;
+}
+body.ark-ui[data-glass="holo"] .shell > .stage > .stage-holo {
+  inset: 0 !important;
+  z-index: 0;
+  opacity: 1;
+  background-image:
+    linear-gradient(rgba(var(--holo-cyan-rgb),.16) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(var(--holo-cyan-rgb),.13) 1px, transparent 1px),
+    linear-gradient(rgba(var(--holo-blue-rgb),.07) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(var(--holo-blue-rgb),.06) 1px, transparent 1px);
+  background-size: 54px 54px, 54px 54px, 270px 270px, 270px 270px;
+  mask-image: linear-gradient(180deg, #000 0 82%, transparent 100%);
+  -webkit-mask-image: linear-gradient(180deg, #000 0 82%, transparent 100%);
+  animation: holoGridDrift 18s linear infinite;
+}
+body.ark-ui[data-glass="holo"] .shell > .stage > .stage-holo::before {
+  content: "";
+  position: absolute;
+  left: 12%; right: 12%; top: 7%; bottom: 8%;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 50% 48%, transparent 0 7.5%, rgba(var(--holo-cyan-rgb),.75) 7.7% 8%, transparent 8.3% 15%, rgba(var(--holo-blue-rgb),.52) 15.2% 15.5%, transparent 15.8% 25%, rgba(var(--holo-cyan-rgb),.34) 25.2% 25.45%, transparent 25.8% 38%, rgba(var(--holo-blue-rgb),.22) 38.2% 38.35%, transparent 38.7%),
+    conic-gradient(from 0deg at 50% 48%, transparent 0 16deg, rgba(var(--holo-cyan-rgb),.35) 16deg 17deg, transparent 17deg 54deg, rgba(var(--holo-blue-rgb),.24) 54deg 55deg, transparent 55deg 124deg, rgba(var(--holo-cyan-rgb),.30) 124deg 125deg, transparent 125deg 212deg, rgba(var(--holo-blue-rgb),.26) 212deg 213deg, transparent 213deg);
+  filter: drop-shadow(0 0 12px rgba(var(--holo-cyan-rgb),.28));
+  opacity: .82;
+  animation: holoOrbit 26s linear infinite;
+}
+body.ark-ui[data-glass="holo"] .shell > .stage > .stage-holo::after {
+  z-index: 2;
+  height: 220px;
+  background: linear-gradient(180deg, transparent, rgba(var(--holo-cyan-rgb),.24) 48%, rgba(var(--holo-cyan-rgb),.06) 52%, transparent);
+  opacity: .85;
+  animation: holoScan 7s linear infinite;
+  box-shadow: 0 0 34px rgba(var(--holo-cyan-rgb),.16);
+}
+@keyframes holoGridDrift { to { background-position: 54px 54px, 54px 54px, 270px 270px, 270px 270px; } }
+@keyframes holoOrbit { to { transform: rotate(360deg); } }
+
+body.ark-ui[data-glass="holo"] .shell > .stage > .v-deco {
+  z-index: 0;
+  opacity: 1;
+  color: var(--holo-cyan);
+}
+body.ark-ui[data-glass="holo"] .shell > .stage > .v-deco::before {
+  content: "";
+  position: absolute;
+  left: 8%; right: 8%; top: 10%; bottom: 8%;
+  border: 1px solid rgba(var(--holo-cyan-rgb),.20);
+  clip-path: polygon(0 0, 18% 0, 18% 1px, 82% 1px, 82% 0, 100% 0, 100% 100%, 82% 100%, 82% calc(100% - 1px), 18% calc(100% - 1px), 18% 100%, 0 100%);
+  box-shadow: inset 0 0 45px rgba(var(--holo-cyan-rgb),.07), 0 0 24px rgba(var(--holo-cyan-rgb),.10);
+}
+body.ark-ui[data-glass="holo"] .shell > .stage > .v-deco::after {
+  content: "";
+  position: absolute;
+  left: 7%; right: 7%; bottom: -12%; height: 42%;
+  background-image:
+    linear-gradient(rgba(var(--holo-cyan-rgb),.26) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(var(--holo-cyan-rgb),.20) 1px, transparent 1px);
+  background-size: 34px 34px;
+  transform: perspective(680px) rotateX(63deg) scale(1.35);
+  transform-origin: bottom center;
+  mask-image: linear-gradient(180deg, transparent, #000 28%, transparent 100%);
+  -webkit-mask-image: linear-gradient(180deg, transparent, #000 28%, transparent 100%);
+  opacity: .52;
+}
+body.ark-ui[data-glass="holo"] .v-deco :is(.vd-rain,.vd-sweep,.vd-drift,.vd-ticks,.vd-spark,.vd-scan,.vd-arc,.vd-dots,.vd-reticle,.vd-glow,.vd-eq) {
+  color: var(--holo-cyan);
+}
+body.ark-ui[data-glass="holo"] .vd-rain { color: var(--holo-cyan); opacity: .40 !important; text-shadow: 0 0 8px rgba(var(--holo-cyan-rgb),.52); }
+body.ark-ui[data-glass="holo"] .vd-sweep { background: linear-gradient(180deg, transparent 35%, rgba(var(--holo-cyan-rgb),.08) 47%, rgba(var(--holo-cyan-rgb),.28) 50%, rgba(var(--holo-cyan-rgb),.08) 53%, transparent 65%); opacity: 1; }
+body.ark-ui[data-glass="holo"] .vd-arc,
+body.ark-ui[data-glass="holo"] .vd-reticle i { border-color: rgba(var(--holo-cyan-rgb),.42); box-shadow: 0 0 18px rgba(var(--holo-cyan-rgb),.18); }
+body.ark-ui[data-glass="holo"] .vd-reticle { left: 62%; top: 54%; opacity: .92; filter: drop-shadow(0 0 8px rgba(var(--holo-cyan-rgb),.25)); }
+body.ark-ui[data-glass="holo"] .vd-reticle b { border-color: rgba(var(--holo-blue-rgb),.56); }
+body.ark-ui[data-glass="holo"] .vd-reticle b::before,
+body.ark-ui[data-glass="holo"] .vd-reticle b::after { background: var(--holo-cyan); box-shadow: 0 0 10px rgba(var(--holo-cyan-rgb),.7); }
+body.ark-ui[data-glass="holo"] .vd-dots::before { background-image: radial-gradient(rgba(var(--holo-cyan-rgb),.76) 1px, transparent 1px); opacity: .32; }
+body.ark-ui[data-glass="holo"] .vd-glow.g1 { background: radial-gradient(circle, rgba(var(--holo-cyan-rgb),.18), transparent 68%); }
+body.ark-ui[data-glass="holo"] .vd-glow.g2 { background: radial-gradient(circle, rgba(var(--holo-blue-rgb),.18), transparent 70%); }
+body.ark-ui[data-glass="holo"] .vd-eq u { background: var(--holo-cyan); box-shadow: 0 0 8px rgba(var(--holo-cyan-rgb),.62); }
+
+body.ark-ui[data-glass="holo"] .shell > .stage > .feed,
+body.ark-ui[data-glass="holo"] .shell > .stage > .empty { z-index: 1; background: transparent !important; }
+body.ark-ui[data-glass="holo"] .feed .msg { text-shadow: 0 0 16px rgba(var(--holo-cyan-rgb),.08); }
+body.ark-ui[data-glass="holo"] .feed .msg .msg-body,
+body.ark-ui[data-glass="holo"] .feed .msg .msg-head { border-color: rgba(var(--holo-cyan-rgb),.26); }
+body.ark-ui[data-glass="holo"] .feed .tool,
+body.ark-ui[data-glass="holo"] .feed .req,
+body.ark-ui[data-glass="holo"] .feed .sys-log {
+  background: linear-gradient(135deg, rgba(var(--holo-cyan-rgb),.10), rgba(2,9,20,.72)) !important;
+  border-color: rgba(var(--holo-cyan-rgb),.36) !important;
+  box-shadow: inset 0 0 22px rgba(var(--holo-cyan-rgb),.07), 0 0 20px rgba(var(--holo-cyan-rgb),.06) !important;
+}
+body.ark-ui[data-glass="holo"] #fxBg { opacity: .78; mix-blend-mode: screen; filter: drop-shadow(0 0 4px rgba(var(--holo-cyan-rgb),.28)); }
+body.ark-ui[data-glass="holo"] .titlebar {
+  background: linear-gradient(90deg, rgba(2,12,25,.98), rgba(4,20,34,.88) 52%, rgba(3,9,20,.92)) !important;
+  border-bottom-color: rgba(var(--holo-cyan-rgb),.62) !important;
+  box-shadow: 0 0 26px rgba(var(--holo-cyan-rgb),.14);
+}
+body.ark-ui[data-glass="holo"] .tb-brand { color: var(--holo-cyan); }
+body.ark-ui[data-glass="holo"] .tb-name,
+body.ark-ui[data-glass="holo"] .tb-cn { color: #d8f9ff; }
+body.ark-ui[data-glass="holo"] .tb-demo { background: rgba(var(--holo-cyan-rgb),.18); border-color: var(--holo-cyan); color: var(--holo-cyan); }
+body.ark-ui[data-glass="holo"] .shell > .stage > .stage-head { box-shadow: 0 0 30px rgba(var(--holo-cyan-rgb),.12), inset 0 -1px rgba(var(--holo-cyan-rgb),.46) !important; }
+
+body.ark-ui[data-glass="holo"][data-fx="normal"] .shell > .stage > .stage-holo::before,
+body.ark-ui[data-glass="holo"].fx-lite .shell > .stage > .stage-holo::before,
+body.ark-ui[data-glass="holo"][data-fx="off"] .shell > .stage > .stage-holo::before { animation: none; }
+body.ark-ui[data-glass="holo"][data-fx="normal"] .shell > .stage > .v-deco::after,
+body.ark-ui[data-glass="holo"].fx-lite .shell > .stage > .v-deco::after,
+body.ark-ui[data-glass="holo"][data-fx="off"] .shell > .stage > .v-deco::after { display: none; }
+body.ark-ui[data-glass="holo"].fx-lite .shell > .stage > .v-deco,
+body.ark-ui[data-glass="holo"][data-fx="off"] .shell > .stage > .v-deco { opacity: .42; }
+@media (prefers-reduced-motion: reduce) {
+  body.ark-ui[data-glass="holo"] .shell > .stage > .stage-holo::before,
+  body.ark-ui[data-glass="holo"] .shell > .stage > .v-deco::after { animation: none; display: none; }
+}
+
