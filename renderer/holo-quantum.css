@@ -1,0 +1,140 @@
+/* PRTS 4.2.47 · 量子玻璃层
+   在全息流体上再做一层悬浮面板、折射边缘和可读性修正。 */
+body.ark-ui[data-glass="holo"] {
+  --quantum-cyan: #8ff4ff;
+  --quantum-violet: #9ea8ff;
+  --quantum-ink: #e7fbff;
+  --quantum-muted: #9ecbd8;
+  --quantum-panel: rgba(4, 20, 40, .34);
+  --quantum-panel-strong: rgba(5, 24, 46, .50);
+  color-scheme: dark;
+}
+@media (min-width: 1060px) {
+  body.ark-ui[data-glass="holo"] .shell {
+    padding: 10px;
+    gap: 10px;
+  }
+  body.ark-ui[data-glass="holo"] .shell > :is(.sidebar,.stage,.hud) {
+    border: 1px solid rgba(var(--holo-cyan-rgb), .34) !important;
+    border-radius: 20px;
+    overflow: hidden;
+  }
+  body.ark-ui[data-glass="holo"] .shell > .hud {
+    overflow-x: hidden;
+    overflow-y: auto;
+    scrollbar-color: rgba(var(--holo-cyan-rgb), .45) transparent;
+  }
+}
+/* 旧 theme.css 用 .hud 的高优先级实色覆盖了玻璃层，显式收回背景控制权。 */
+body.ark-ui[data-glass="holo"] .shell > .sidebar,
+body.ark-ui[data-glass="holo"] .shell > .hud {
+  background:
+    linear-gradient(145deg, rgba(152, 246, 255, .10), transparent 28%),
+    linear-gradient(320deg, rgba(100, 106, 255, .12), transparent 44%),
+    var(--quantum-panel) !important;
+  -webkit-backdrop-filter: blur(20px) saturate(1.7) !important;
+  backdrop-filter: blur(20px) saturate(1.7) !important;
+  border-color: rgba(var(--holo-cyan-rgb), .46) !important;
+  box-shadow: inset 0 1px rgba(235, 255, 255, .18), inset 0 0 42px rgba(var(--holo-cyan-rgb), .09), 0 0 34px rgba(var(--holo-cyan-rgb), .13) !important;
+  color: var(--quantum-ink) !important;
+}
+body.ark-ui[data-glass="holo"] .shell > .stage {
+  background: rgba(2, 9, 21, .20) !important;
+  border-color: rgba(var(--holo-cyan-rgb), .52) !important;
+  box-shadow: inset 0 1px rgba(237, 255, 255, .22), 0 0 40px rgba(var(--holo-cyan-rgb), .12) !important;
+}
+/* 所有正文层明确高于流体背景和扫描层，避免出现“框压字”。 */
+body.ark-ui[data-glass="holo"] .shell > .stage > :is(.stage-head,.feed,.empty,.composer) {
+  position: relative;
+  z-index: 3;
+}
+body.ark-ui[data-glass="holo"] .shell > .stage > .stage-head,
+body.ark-ui[data-glass="holo"] .shell > .stage > .composer {
+  background:
+    linear-gradient(135deg, rgba(166, 250, 255, .12), transparent 30%),
+    linear-gradient(315deg, rgba(83, 105, 255, .12), transparent 42%),
+    var(--quantum-panel-strong) !important;
+  -webkit-backdrop-filter: blur(20px) saturate(1.8) !important;
+  backdrop-filter: blur(20px) saturate(1.8) !important;
+  border-color: rgba(var(--holo-cyan-rgb), .48) !important;
+}
+/* 玻璃上的内折射高光，使用伪元素，不增加节点和布局。 */
+body.ark-ui[data-glass="holo"] .shell > :is(.sidebar,.stage,.hud)::before {
+  pointer-events: none;
+  box-shadow: inset 0 0 0 1px rgba(224, 255, 255, .06), inset 0 0 80px rgba(var(--holo-cyan-rgb), .06);
+}
+body.ark-ui[data-glass="holo"] .shell > .stage > .feed {
+  background: transparent !important;
+}
+/* 对话内容也变成悬浮的薄膜，博士气泡不再是一整块不透明白板。 */
+body.ark-ui[data-glass="holo"] .msg.user .bubble {
+  background: linear-gradient(135deg, rgba(180, 249, 255, .16), rgba(4, 20, 41, .34)) !important;
+  color: var(--quantum-ink) !important;
+  border: 1px solid rgba(var(--holo-cyan-rgb), .45) !important;
+  border-left: 3px solid var(--quantum-cyan) !important;
+  box-shadow: inset 0 0 22px rgba(var(--holo-cyan-rgb), .10), 0 0 20px rgba(var(--holo-cyan-rgb), .08) !important;
+  -webkit-backdrop-filter: blur(12px) saturate(1.35);
+  backdrop-filter: blur(12px) saturate(1.35);
+}
+body.ark-ui[data-glass="holo"] .msg.ai .body {
+  border-left-color: rgba(var(--holo-cyan-rgb), .52) !important;
+  background: linear-gradient(90deg, rgba(var(--holo-cyan-rgb), .045), transparent 38%);
+}
+body.ark-ui[data-glass="holo"] .msg-h .who-en,
+body.ark-ui[data-glass="holo"] .msg-h .ts,
+body.ark-ui[data-glass="holo"] .hud-card .sec-h small,
+body.ark-ui[data-glass="holo"] .op-model,
+body.ark-ui[data-glass="holo"] .bridge span,
+body.ark-ui[data-glass="holo"] .stats dt,
+body.ark-ui[data-glass="holo"] .sanity-note {
+  color: var(--quantum-muted) !important;
+}
+body.ark-ui[data-glass="holo"] .msg.user .msg-h .who,
+body.ark-ui[data-glass="holo"] .msg.ai .msg-h .who,
+body.ark-ui[data-glass="holo"] .hud-card .sec-h b,
+body.ark-ui[data-glass="holo"] .bridge b,
+body.ark-ui[data-glass="holo"] .stats dd {
+  color: var(--quantum-ink) !important;
+}
+/* 统一把橙色身份牌升级为冷光频谱，危险态仍保留原来的警示色。 */
+body.ark-ui[data-glass="holo"] .msg.ai .msg-h .who,
+body.ark-ui[data-glass="holo"] .stage-head .op-code,
+body.ark-ui[data-glass="holo"] .hud-card .card-no {
+  background: linear-gradient(135deg, var(--quantum-cyan), var(--quantum-violet)) !important;
+  color: #031321 !important;
+  box-shadow: 0 0 18px rgba(var(--holo-cyan-rgb), .42) !important;
+}
+body.ark-ui[data-glass="holo"] .msg.ai .msg-h::before { background: var(--quantum-cyan) !important; box-shadow: 0 0 12px rgba(var(--holo-cyan-rgb), .8); }
+body.ark-ui[data-glass="holo"] .tb-brand,
+body.ark-ui[data-glass="holo"] .tb-brand .tb-name,
+body.ark-ui[data-glass="holo"] .tb-brand .tb-cn { color: var(--quantum-ink) !important; }
+body.ark-ui[data-glass="holo"] .titlebar {
+  background: linear-gradient(90deg, rgba(4, 18, 34, .84), rgba(5, 27, 49, .54) 52%, rgba(3, 12, 25, .78)) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(1.6) !important;
+  backdrop-filter: blur(18px) saturate(1.6) !important;
+  border-bottom-color: rgba(var(--holo-cyan-rgb), .58) !important;
+}
+/* 输入区的提示和按钮保持读得清，同时继续透出背后的极光。 */
+body.ark-ui[data-glass="holo"] .cmp-hint,
+body.ark-ui[data-glass="holo"] .cmp-label small,
+body.ark-ui[data-glass="holo"] .btn-ghost small,
+body.ark-ui[data-glass="holo"] .btn-zone small,
+body.ark-ui[data-glass="holo"] .btn-model small {
+  color: var(--quantum-muted) !important;
+}
+body.ark-ui[data-glass="holo"] #input::placeholder { color: rgba(177, 231, 240, .72) !important; }
+body.ark-ui[data-glass="holo"] .btn-exec {
+  background: linear-gradient(135deg, #c8ffff, #62e7ff 48%, #7786ff) !important;
+  color: #031321 !important;
+  box-shadow: 0 0 28px rgba(var(--holo-cyan-rgb), .44), inset 0 1px rgba(255,255,255,.8) !important;
+}
+/* HUD 卡片堆叠时给滚动条和底部留出明确的安全区，避免最后一项被裁切。 */
+body.ark-ui[data-glass="holo"] .hud { padding-bottom: 22px !important; }
+body.ark-ui[data-glass="holo"] .hud-card { scroll-margin-block: 16px; }
+/* 低档只停流体运动，不撤掉玻璃本身。 */
+body.ark-ui[data-glass="holo"][data-fx="off"] .shell > .stage::before,
+body.ark-ui[data-glass="holo"][data-fx="off"] .shell > .stage::after { opacity: .08; }
+@media (prefers-reduced-motion: reduce) {
+  body.ark-ui[data-glass="holo"] .shell > .stage::before,
+  body.ark-ui[data-glass="holo"] .shell > .stage::after { animation: none; }
+}
