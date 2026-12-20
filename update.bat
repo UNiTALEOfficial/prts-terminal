@@ -1,5 +1,5 @@
 @echo off
-chcp 936 >nul
+chcp 65001 >nul
 cd /d "%~dp0"
 title PRTS Terminal - Update
 if exist "update.bat.new" move /y "update.bat.new" "update.bat" >nul && start "" "%ComSpec%" /d /k call "%~f0" %* && exit /b
