@@ -8214,6 +8214,137 @@ body.ark-ui[data-glass="holo"][data-fx="off"] .shell > .stage > .v-deco { opacit
 }
 
 
+/* PRTS 4.2.44 · 全息流体玻璃
+   透明面板、缓慢极光和投影网格都在合成层运行。只给固定容器启用 backdrop-filter，
+   对话流里的大量消息保持普通半透明底，避免滚动时堆积模糊层。 */
+body.ark-ui[data-glass="holo"] {
+  --holo-glass: rgba(6, 25, 47, .30);
+  --holo-glass-strong: rgba(5, 21, 40, .48);
+  --holo-glass-soft: rgba(24, 133, 181, .12);
+  --holo-white: rgba(218, 251, 255, .18);
+  background: #010711;
+}
+body.ark-ui[data-glass="holo"] .shell {
+  background: transparent !important;
+}
+body.ark-ui[data-glass="holo"] .shell > .stage {
+  background-color: rgba(2, 8, 18, .22) !important;
+  overflow: hidden;
+}
+/* 极光流体只占一层合成层，transform 运动不会反复触发版式。 */
+body.ark-ui[data-glass="holo"] .shell > .stage::before {
+  content: "";
+  position: absolute;
+  inset: -28%;
+  z-index: 0;
+  width: auto;
+  height: auto;
+  pointer-events: none;
+  background:
+    radial-gradient(38% 34% at 22% 25%, rgba(54, 234, 255, .28), transparent 72%),
+    radial-gradient(42% 36% at 76% 20%, rgba(74, 105, 255, .24), transparent 72%),
+    radial-gradient(52% 48% at 60% 86%, rgba(0, 188, 255, .22), transparent 74%),
+    radial-gradient(30% 34% at 10% 78%, rgba(158, 75, 255, .16), transparent 72%);
+  filter: blur(58px) saturate(1.55);
+  opacity: .84;
+  will-change: transform;
+  animation: holoFluidDrift 28s ease-in-out infinite alternate;
+}
+body.ark-ui[data-glass="holo"] .shell > .stage::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: auto;
+  height: auto;
+  pointer-events: none;
+  background:
+    repeating-linear-gradient(0deg, transparent 0 5px, rgba(166, 244, 255, .035) 5px 6px),
+    linear-gradient(90deg, transparent 0 18%, rgba(87, 229, 255, .12) 18.1% 18.18%, transparent 18.3% 81.7%, rgba(87, 229, 255, .10) 81.8% 81.88%, transparent 82%);
+  mix-blend-mode: screen;
+  opacity: .45;
+  animation: holoFluidScan 10s linear infinite;
+}
+@keyframes holoFluidDrift {
+  from { transform: translate3d(-2%, -1%, 0) scale(1); }
+  to { transform: translate3d(4%, 3%, 0) scale(1.08); }
+}
+@keyframes holoFluidScan {
+  from { background-position: 0 0, 0 0; }
+  to { background-position: 0 42px, 80px 0; }
+}
+/* 透明舰桥面板。只模糊固定面板，滚动消息不套模糊。 */
+body.ark-ui[data-glass="holo"] :is(.sidebar,.hud,.stage-head,.composer) {
+  background:
+    linear-gradient(135deg, rgba(137, 242, 255, .11), transparent 30%),
+    linear-gradient(315deg, rgba(69, 110, 255, .10), transparent 40%),
+    var(--holo-glass) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(1.55) !important;
+  backdrop-filter: blur(18px) saturate(1.55) !important;
+  border-color: rgba(var(--holo-cyan-rgb), .42) !important;
+  box-shadow: inset 0 1px 0 var(--holo-white), inset 0 0 34px rgba(var(--holo-cyan-rgb), .08), 0 0 30px rgba(var(--holo-cyan-rgb), .10) !important;
+}
+body.ark-ui[data-glass="holo"] :is(.hud-card,.op-card) {
+  background:
+    linear-gradient(135deg, rgba(113, 237, 255, .12), transparent 32%),
+    var(--holo-glass-strong) !important;
+  border-color: rgba(var(--holo-cyan-rgb), .34) !important;
+  box-shadow: inset 0 1px 0 rgba(220, 252, 255, .16), inset 0 0 24px rgba(var(--holo-cyan-rgb), .06), 0 0 22px rgba(var(--holo-cyan-rgb), .08) !important;
+}
+body.ark-ui[data-glass="holo"] .hud {
+  background-color: rgba(3, 15, 31, .24) !important;
+}
+body.ark-ui[data-glass="holo"] .sidebar {
+  background-color: rgba(3, 15, 31, .26) !important;
+}
+body.ark-ui[data-glass="holo"] .stage-head,
+body.ark-ui[data-glass="holo"] .composer {
+  background-color: rgba(4, 19, 37, .34) !important;
+}
+body.ark-ui[data-glass="holo"] .feed,
+body.ark-ui[data-glass="holo"] .empty {
+  background: transparent !important;
+}
+body.ark-ui[data-glass="holo"] .feed .tool,
+body.ark-ui[data-glass="holo"] .feed .req,
+body.ark-ui[data-glass="holo"] .feed .sys-log {
+  background: linear-gradient(135deg, rgba(91, 225, 255, .13), rgba(2, 10, 23, .42)) !important;
+  border-color: rgba(var(--holo-cyan-rgb), .38) !important;
+  box-shadow: inset 0 0 24px rgba(var(--holo-cyan-rgb), .07), 0 0 18px rgba(var(--holo-cyan-rgb), .08) !important;
+}
+body.ark-ui[data-glass="holo"] .composer textarea {
+  background: linear-gradient(120deg, rgba(114, 231, 255, .10), rgba(1, 10, 22, .16)) !important;
+  border-color: rgba(var(--holo-cyan-rgb), .26) !important;
+  box-shadow: inset 0 0 24px rgba(var(--holo-cyan-rgb), .07) !important;
+}
+body.ark-ui[data-glass="holo"] .cmp-bar :is(#zoneBtn,#modelBtn,#attachBtn,.perm-select) {
+  background: rgba(4, 20, 38, .36) !important;
+  border-color: rgba(var(--holo-cyan-rgb), .38) !important;
+  box-shadow: inset 0 0 14px rgba(var(--holo-cyan-rgb), .07) !important;
+}
+body.ark-ui[data-glass="holo"] #fxBg {
+  opacity: .68;
+  mix-blend-mode: screen;
+  filter: drop-shadow(0 0 6px rgba(var(--holo-cyan-rgb), .30));
+}
+body.ark-ui[data-glass="holo"] .shell > .stage > .stage-holo,
+body.ark-ui[data-glass="holo"] .shell > .stage > .v-deco { pointer-events: none; }
+/* 降档只保留透明玻璃和静态网格，避免持续流体动画占用合成器。 */
+body.ark-ui[data-glass="holo"][data-fx="normal"] .shell > .stage::before,
+body.ark-ui[data-glass="holo"][data-fx="normal"] .shell > .stage::after,
+body.ark-ui[data-glass="holo"].fx-lite .shell > .stage::before,
+body.ark-ui[data-glass="holo"].fx-lite .shell > .stage::after,
+body.ark-ui[data-glass="holo"][data-fx="off"] .shell > .stage::before,
+body.ark-ui[data-glass="holo"][data-fx="off"] .shell > .stage::after { animation: none; }
+body.ark-ui[data-glass="holo"].fx-lite .shell > .stage::before,
+body.ark-ui[data-glass="holo"][data-fx="off"] .shell > .stage::before { opacity: .16; }
+body.ark-ui[data-glass="holo"].fx-lite .shell > .stage::after,
+body.ark-ui[data-glass="holo"][data-fx="off"] .shell > .stage::after { opacity: .12; }
+@media (prefers-reduced-motion: reduce) {
+  body.ark-ui[data-glass="holo"] .shell > .stage::before,
+  body.ark-ui[data-glass="holo"] .shell > .stage::after { animation: none; }
+}
+
 </style>
 </head>
 <body class="booting">
@@ -8264,7 +8395,7 @@ body.ark-ui[data-glass="holo"][data-fx="off"] .shell > .stage > .v-deco { opacit
     </div>
     <div class="boot-strip bot">
       <span class="caution"></span>
-      <span id="bootBuild">Boot sequence  Build 4.2.43</span>
+      <span id="bootBuild">Boot sequence  Build 4.2.44</span>
       <span class="skip">点击任意处跳过</span>
     </div>
   </div>
@@ -8640,7 +8771,7 @@ body.ark-ui[data-glass="holo"][data-fx="off"] .shell > .stage > .v-deco { opacit
   <span class="vf-grow"></span>
   <span class="vf-tag">PRTS · TERMINAL SERVICE</span>
   <span class="vf-clock" id="vfClock">--:--:--</span>
-  <span class="vf-ver">v4.2.43</span>
+  <span class="vf-ver">v4.2.44</span>
 </footer>
 
 <!-- ========== 权限申请 / 提问 ========== -->
@@ -23993,4 +24124,5 @@ var LGSN = (() => {
 </script>
 </body>
 </html>
+
 
